@@ -126,6 +126,17 @@ export interface TeamSeasonSummary {
   madePostseason: boolean;
   intradivisionW: number;
   intradivisionL: number;
+  elo: number;
+  peakElo: number;
+  valleyElo: number;
+}
+
+export interface EloTrajectoryPoint {
+  game: number;      // 0..162
+  meanElo: number;   // Mean Elo after `game` games across N seasons
+  stdDevElo: number; // Sample SD across N seasons at `game` (0 when N=1)
+  minElo: number;    // Min Elo across N seasons at `game`
+  maxElo: number;    // Max Elo across N seasons at `game`
 }
 
 export interface LeagueAverages {
@@ -158,6 +169,7 @@ export interface SeasonSimulationResult {
   teams: TeamSeasonSummary[];
   batters: BatterStats[];
   leagueAverages: LeagueAverages;
+  userEloHistory: number[];
 }
 
 export interface TeamMonteCarloSummary {
@@ -185,6 +197,13 @@ export interface TeamMonteCarloSummary {
   divisionTitlePct: number;
   wildCardPct: number;
   postseasonBerthPct: number;
+  avgElo: number;
+  deltaElo: number;
+  stdDevElo: number;
+  minElo: number;
+  maxElo: number;
+  peakElo: number;
+  valleyElo: number;
 }
 
 export interface MonteCarloResult {
@@ -197,6 +216,7 @@ export interface MonteCarloResult {
   userBatters: BatterStats[];
   allBatters: BatterStats[];
   leagueAverages: LeagueAverages;
+  userEloTrajectory: EloTrajectoryPoint[];
 }
 
 export interface ExperimentSnapshot {

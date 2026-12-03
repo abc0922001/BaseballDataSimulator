@@ -1,10 +1,168 @@
 import type { DivisionId, LeagueId, ScheduleGame, TeamConfig } from './types.ts';
-import { createLeagueTeams } from './constants.ts';
+import { MLB_30_TEAMS_META, createLeagueTeams } from './constants.ts';
 
 const LEAGUES: readonly LeagueId[] = ['AL', 'NL'];
 const DIVISIONS: readonly DivisionId[] = ['East', 'Central', 'West'];
 
 let cachedDefaultSchedule: ScheduleGame[] | null = null;
+const chronologicalOrderCache = new WeakMap<ScheduleGame[], Int32Array>();
+
+function isDefaultTeamLayout(teams?: TeamConfig[]): boolean {
+  if (!teams) return true;
+  if (teams.length !== MLB_30_TEAMS_META.length) return false;
+  for (let i = 0; i < teams.length; i++) {
+    const t = teams[i];
+    const m = MLB_30_TEAMS_META[i];
+    if (t.id !== m.id || t.league !== m.league || t.division !== m.division) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function splitSeriesCounts(totalCount: number): number[] {
+  if (totalCount === 7) return [4, 3];
+  if (totalCount === 6) return [3, 3];
+  if (totalCount === 4) return [2, 2];
+  return [totalCount];
+}
+
+interface SeriesSlice {
+  startIndex: number;
+  count: number;
+  awayIdx: number;
+  homeIdx: number;
+  orderIdx: number;
+  targetProgress: number;
+}
+
+/**
+ * Computes a deterministic, series-interleaved chronological index order for a 2,430-game schedule
+ * so all 30 teams advance in sync across Intradivision, Intraleague, and Interleague series
+ * without altering the underlying PRNG consumption order of simulateSeason.
+ */
+export function getChronologicalGameOrder(schedule: ScheduleGame[]): Int32Array {
+  const cached = chronologicalOrderCache.get(schedule);
+  if (cached) {
+    return cached;
+  }
+
+  const teamIndexMap = new Map<string, number>();
+  const getTeamIdx = (id: string): number => {
+    let idx = teamIndexMap.get(id);
+    if (idx === undefined) {
+      idx = teamIndexMap.size;
+      teamIndexMap.set(id, idx);
+    }
+    return idx;
+  };
+
+  const intradivSeries: SeriesSlice[] = [];
+  const intralgSeries: SeriesSlice[] = [];
+  const interlgSeries: SeriesSlice[] = [];
+  let nextOrderIdx = 0;
+
+  let i = 0;
+  while (i < schedule.length) {
+    const first = schedule[i];
+    let runEnd = i + 1;
+    while (
+      runEnd < schedule.length &&
+      schedule[runEnd].awayTeamId === first.awayTeamId &&
+      schedule[runEnd].homeTeamId === first.homeTeamId &&
+      schedule[runEnd].isIntradivision === first.isIntradivision &&
+      schedule[runEnd].isIntraleague === first.isIntraleague
+    ) {
+      runEnd++;
+    }
+
+    const runLen = runEnd - i;
+    const awayIdx = getTeamIdx(first.awayTeamId);
+    const homeIdx = getTeamIdx(first.homeTeamId);
+    const targetList = first.isIntradivision
+      ? intradivSeries
+      : first.isIntraleague
+      ? intralgSeries
+      : interlgSeries;
+
+    let offset = i;
+    for (const count of splitSeriesCounts(runLen)) {
+      targetList.push({
+        startIndex: offset,
+        count,
+        awayIdx,
+        homeIdx,
+        orderIdx: nextOrderIdx++,
+        targetProgress: 0,
+      });
+      offset += count;
+    }
+
+    i = runEnd;
+  }
+
+  for (const list of [intradivSeries, intralgSeries, interlgSeries]) {
+    const len = list.length;
+    for (let idx = 0; idx < len; idx++) {
+      list[idx].targetProgress = (idx + 0.5) / len;
+    }
+  }
+
+  const allSeries = [...intradivSeries, ...intralgSeries, ...interlgSeries];
+  allSeries.sort(
+    (a, b) => a.targetProgress - b.targetProgress || a.orderIdx - b.orderIdx
+  );
+
+  const totalSeries = allSeries.length;
+  const remaining = allSeries.slice();
+  const teamCount = Math.max(1, teamIndexMap.size);
+  const gamesPlayed = new Int32Array(teamCount);
+  const lastOpponent = new Int32Array(teamCount).fill(-1);
+  const order = new Int32Array(schedule.length);
+  let writePos = 0;
+
+  for (let step = 0; step < totalSeries; step++) {
+    const progress = step / totalSeries;
+    let bestPos = 0;
+    let bestScore = Infinity;
+
+    for (let idx = 0; idx < remaining.length; idx++) {
+      const s = remaining[idx];
+      const gpAway = gamesPlayed[s.awayIdx];
+      const gpHome = gamesPlayed[s.homeIdx];
+      const repeatPenalty =
+        lastOpponent[s.awayIdx] === s.homeIdx || lastOpponent[s.homeIdx] === s.awayIdx
+          ? 100
+          : 0;
+      const score =
+        (gpAway + gpHome) * 12 +
+        Math.abs(gpAway - gpHome) * 6 +
+        repeatPenalty +
+        Math.abs(s.targetProgress - progress) * 40;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestPos = idx;
+      }
+    }
+
+    const chosen = remaining[bestPos];
+    remaining[bestPos] = remaining[remaining.length - 1];
+    remaining.pop();
+
+    gamesPlayed[chosen.awayIdx] += chosen.count;
+    gamesPlayed[chosen.homeIdx] += chosen.count;
+    lastOpponent[chosen.awayIdx] = chosen.homeIdx;
+    lastOpponent[chosen.homeIdx] = chosen.awayIdx;
+
+    for (let g = 0; g < chosen.count; g++) {
+      order[writePos++] = chosen.startIndex + g;
+    }
+  }
+
+  chronologicalOrderCache.set(schedule, order);
+  return order;
+}
 
 /**
  * Generates a complete 2,430-game MLB-style 162-game schedule for 30 teams:
@@ -14,7 +172,8 @@ let cachedDefaultSchedule: ScheduleGame[] | null = null;
  * Total per team: 162 games (81 home, 81 away).
  */
 export function generateMLBSchedule(teams?: TeamConfig[]): ScheduleGame[] {
-  if (!teams && cachedDefaultSchedule) {
+  const useDefaultCache = isDefaultTeamLayout(teams);
+  if (useDefaultCache && cachedDefaultSchedule) {
     return cachedDefaultSchedule;
   }
 
@@ -129,7 +288,7 @@ export function generateMLBSchedule(teams?: TeamConfig[]): ScheduleGame[] {
     }
   }
 
-  if (!teams) {
+  if (useDefaultCache) {
     cachedDefaultSchedule = games;
   }
 

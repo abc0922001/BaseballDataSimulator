@@ -215,6 +215,16 @@ $$P(\text{BB}) = \text{lerp3}(E,\; 0.015,\; 0.09333,\; 0.250)$$
   - 平均勝場 $\bar{W} \pm \text{SD}$、平均勝率 $\overline{\text{Win\%}}$、95% 信賴區間（CI）、最高/最低單季勝場。
   - **分區封王率（Division Title %）**：$N$ 季中拿到分區第一的百分比。
   - **外卡率（Wild Card %）** 與 **總晉級率（Postseason Berth % = 分區冠軍 + 外卡）**。
+- **團隊 Elo 實力評分系統（Team Elo Rating System）**：
+  - **純觀測與獨立重置**：比賽勝負仍 100% 由逐打席能力檢定決定（不反饋干擾 PRNG）；每季開打時全聯盟 30 隊皆重置為 `1500`（`INITIAL_ELO = 1500`），確保單季與多季蒙地卡羅抽樣期望一致。
+  - **系列賽時序交錯評估**：透過 `getChronologicalGameOrder`（不更動底層 PRNG 賽程順序）依 2～4 場系列賽交錯時序結算 2,430 場比賽，使 30 隊已賽進度同步，並產出主角隊 163 點（`G0..G162`）逐場收斂軌跡與 `±1 SD` 信賴區間。
+  - **賽前期望勝率（純規則主客對稱，無主場加分）**：
+    $$E_{\text{away}} = \frac{1}{1 + 10^{(R_{\text{home}} - R_{\text{away}}) / 400}}, \quad E_{\text{home}} = 1 - E_{\text{away}}$$
+  - **勝分差乘數（MOV Multiplier，含防自相關縮減）**：
+    $$M = \frac{(\lvert R_{\text{runs,away}} - R_{\text{runs,home}} \rvert + 3)^{0.8}}{\max\!\big(2.0,\; 4.5 + 0.004 \times (R_{\text{winner}} - R_{\text{loser}})\big)}$$
+  - **賽後零和更新（$K = 8$）**：
+    $$\Delta R_{\text{away}} = 8 \times M \times (S_{\text{away}} - E_{\text{away}}), \quad \Delta R_{\text{home}} = -\Delta R_{\text{away}}$$
+    全聯盟 30 隊平均 Elo 於任一時間點恆為 `1500.0`。
 
 ### 6.2 個人打擊基礎與比率數據
 - 計數數據：`G`, `PA`, `AB`, `R`, `H`, `1B`, `2B`, `3B`, `HR`, `TB`, `RBI`, `BB`, `K`, `SB`, `CS`, `GIDP`。
@@ -293,6 +303,7 @@ BaseballDataSimulator/
 │   │   ├── types.ts             # 球員、球隊、賽程、打席、進階數據型別定義
 │   │   ├── prng.ts              # Mulberry32 可重現亂數產生器
 │   │   ├── constants.ts         # RE24 矩陣、基準校準參數、成本計算常數
+│   │   ├── elo.ts               # 團隊 Elo 評分系統（MOV 勝分差乘數與零和更新）
 │   │   ├── probability.ts       # 三階段打席檢定機率映射與跑壘推進公式
 │   │   ├── winExpectancy.ts     # WPA 勝率期望模型與 RE24 計算器
 │   │   ├── gameSimulator.ts     # 單場 9+ 局正規比賽模擬器（上下半局、三出局、三壘包）
@@ -305,6 +316,7 @@ BaseballDataSimulator/
 │   │   ├── LineupEditor.tsx     # 主角隊 1~9 棒四維能力滑桿、棒次對調、模式與點數池面板
 │   │   ├── SimulationControls.tsx # 模擬季數 (1/10/30/50/100)、亂數種子、進度條與快速預設集
 │   │   ├── StandingsView.tsx    # 雙聯盟六分區戰績表、外卡榜、畢氏勝率與晉級率
+│   │   ├── EloChart.tsx         # 零依賴響應式 SVG 162 場 Elo 收斂軌跡與 A/B 疊圖
 │   │   ├── LeaderboardView.tsx  # 打者基礎與進階數據排行榜（支援全聯盟/僅主角隊篩選與排序）
 │   │   └── SnapshotCompare.tsx  # A/B 實驗快照並排對照表（顯示勝率差 ΔWin%、ΔR/G、各棒次 WPA）
 │   ├── App.tsx

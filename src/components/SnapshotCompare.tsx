@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
 import { GitCompare, Trash2, Upload } from 'lucide-react';
 import type { ExperimentSnapshot } from '../engine/types.ts';
+import { EloChart } from './EloChart.tsx';
 
 interface SnapshotCompareProps {
   snapshots: ExperimentSnapshot[];
@@ -81,6 +82,7 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
               <th scope="col" className="py-2 px-2 text-right">平均勝場 (Avg W)</th>
               <th scope="col" className="py-2 px-2 text-right">實際勝率 (Win%)</th>
               <th scope="col" className="py-2 px-2 text-right">畢氏勝率 (Pyth%)</th>
+              <th scope="col" className="py-2 px-2 text-right">季末 Elo (ΔElo)</th>
               <th scope="col" className="py-2 px-2 text-right">場均得分 (R/G)</th>
               <th scope="col" className="py-2 px-2 text-right">封王率%</th>
               <th scope="col" className="py-2 px-2 text-right">總晉級率%</th>
@@ -109,6 +111,9 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
                   </td>
                   <td className="py-2 px-2 text-right text-sky-600 dark:text-sky-400">
                     {u.avgPythWinPct.toFixed(4)}
+                  </td>
+                  <td className="py-2 px-2 text-right text-indigo-600 dark:text-indigo-400 font-semibold">
+                    {u.avgElo.toFixed(1)} ({formatDelta(u.deltaElo, 1)})
                   </td>
                   <td className="py-2 px-2 text-right text-emerald-600 dark:text-emerald-400">
                     {u.avgRunsPerGame.toFixed(2)}
@@ -240,8 +245,33 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
                 {formatDelta(uB.divisionTitlePct - uA.divisionTitlePct, 1, '%')}
               </strong>
             </div>
+            <div>
+              Elo 差 ΔElo：
+              <strong
+                className={
+                  uB.avgElo - uA.avgElo >= 0
+                    ? 'text-indigo-600 dark:text-indigo-400 ml-1'
+                    : 'text-rose-600 dark:text-rose-400 ml-1'
+                }
+              >
+                {formatDelta(uB.avgElo - uA.avgElo, 1)}
+              </strong>
+            </div>
           </div>
         </div>
+
+        {/* A vs B 162-Game Elo Trajectory Comparison */}
+        {snapA.result.userEloTrajectory && snapB.result.userEloTrajectory && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+            <EloChart
+              primaryTrajectory={snapB.result.userEloTrajectory}
+              primaryLabel={`實驗組 B：${snapB.name}`}
+              secondaryTrajectory={snapA.result.userEloTrajectory}
+              secondaryLabel={`基準組 A：${snapA.name}`}
+              seasons={snapB.seasons}
+            />
+          </div>
+        )}
 
         {/* 1~9 Slot-by-Slot Comparison Table */}
         <div

@@ -11,6 +11,12 @@ import {
   validateLineupBudget,
 } from '../src/engine/constants.ts';
 import {
+  INITIAL_ELO,
+  computeExpectedWinProb,
+  computeGameEloUpdate,
+  computeMovMultiplier,
+} from '../src/engine/elo.ts';
+import {
   applyPAOutcomeToBases,
   createEmptyCountingStats,
   simulateGame,
@@ -21,7 +27,7 @@ import {
   computePAProbabilities,
   estimateTheoreticalSlashLine,
 } from '../src/engine/probability.ts';
-import { generateMLBSchedule } from '../src/engine/scheduleGenerator.ts';
+import { generateMLBSchedule, getChronologicalGameOrder } from '../src/engine/scheduleGenerator.ts';
 import {
   type HeadToHeadMap,
   resolveStandingsAndPostseason,
@@ -341,6 +347,9 @@ describe('1.3 Baseball Rules & Blind Spot Protection Suite (TC-RULE-01 ~ 06)', (
       madePostseason: false,
       intradivisionW: 26,
       intradivisionL: 26,
+      elo: INITIAL_ELO,
+      peakElo: INITIAL_ELO,
+      valleyElo: INITIAL_ELO,
     }));
 
     // Tie in AL East at 95 wins between AL-E-1 and AL-E-2; AL-E-2 wins H2H 8-5
@@ -529,5 +538,126 @@ describe('2.1 Classic Experiment Verification: Baseline All-50 vs 1st Batter Pow
     expect(expB1.re24).toBeGreaterThan(baseB1.re24 + 35);
     expect(expTeam.avgW).toBeGreaterThan(baseTeam.avgW + 3.0);
     expect(expTeam.avgRunsPerGame).toBeGreaterThan(baseTeam.avgRunsPerGame + 0.25);
+  });
+});
+
+describe('1.5 Team Elo Rating System Suite (TC-ELO-01 ~ 05)', () => {
+  it('TC-ELO-01: Single-game & full 2,430-game season zero-sum conservation and 163-point trajectory', () => {
+    const upd = computeGameEloUpdate(1520, 1480, 6, 3);
+    expect(upd.awayDelta + upd.homeDelta).toBeCloseTo(0, 10);
+    expect(upd.newAwayElo + upd.newHomeElo).toBeCloseTo(3000, 10);
+
+    const teams = createLeagueTeams();
+    const rng = createPRNG(2026);
+    const season = simulateSeason(1, teams, rng);
+
+    const meanElo =
+      season.teams.reduce((sum, t) => sum + t.elo, 0) / season.teams.length;
+    expect(meanElo).toBeCloseTo(INITIAL_ELO, 6);
+
+    const userTeam = season.teams.find((t) => t.isUserTeam)!;
+    expect(season.userEloHistory.length).toBe(163);
+    expect(season.userEloHistory[0]).toBe(INITIAL_ELO);
+    expect(season.userEloHistory[162]).toBeCloseTo(userTeam.elo, 10);
+  });
+
+  it('TC-ELO-02: MOV monotonicity, autocorrelation dampening, and extreme diff safety bound', () => {
+    const upd1 = computeGameEloUpdate(1500, 1500, 4, 3);
+    const upd4 = computeGameEloUpdate(1500, 1500, 7, 3);
+    const upd10 = computeGameEloUpdate(1500, 1500, 12, 2);
+
+    expect(upd4.awayDelta).toBeGreaterThan(upd1.awayDelta);
+    expect(upd10.awayDelta).toBeGreaterThan(upd4.awayDelta);
+
+    // Autocorrelation dampening: underdog 1400 beating 1600 by 5 runs has larger MOV than favorite 1600 beating 1400 by 5 runs
+    const underdogWin = computeGameEloUpdate(1400, 1600, 7, 2);
+    const favoriteWin = computeGameEloUpdate(1600, 1400, 7, 2);
+    expect(underdogWin.movMultiplier).toBeGreaterThan(favoriteWin.movMultiplier);
+    expect(underdogWin.awayDelta).toBeGreaterThan(favoriteWin.awayDelta);
+
+    // Extreme rating difference safety bound (denominator >= 2.0, finite positive result)
+    const extremeUpset = computeMovMultiplier(5, 1200 - 2200);
+    expect(Number.isFinite(extremeUpset)).toBe(true);
+    expect(extremeUpset).toBeGreaterThan(0);
+  });
+
+  it('TC-ELO-03: Pure rule home/away symmetry and schedule series synchronization', () => {
+    expect(computeExpectedWinProb(1500, 1500)).toBe(0.5);
+
+    const awayWin = computeGameEloUpdate(1500, 1500, 5, 2);
+    const homeWin = computeGameEloUpdate(1500, 1500, 2, 5);
+    expect(awayWin.awayDelta).toBeCloseTo(homeWin.homeDelta, 10);
+    expect(awayWin.homeDelta).toBeCloseTo(homeWin.awayDelta, 10);
+
+    const schedule = generateMLBSchedule();
+    const order = getChronologicalGameOrder(schedule);
+    const gp = new Map<string, number>();
+    const teams = createLeagueTeams();
+    for (const t of teams) gp.set(t.id, 0);
+
+    for (let i = 0; i < order.length; i++) {
+      const g = schedule[order[i]];
+      gp.set(g.awayTeamId, gp.get(g.awayTeamId)! + 1);
+      gp.set(g.homeTeamId, gp.get(g.homeTeamId)! + 1);
+
+      if ((i + 1) % 300 === 0) {
+        const counts = Array.from(gp.values());
+        const spread = Math.max(...counts) - Math.min(...counts);
+        expect(spread).toBeLessThanOrEqual(8);
+      }
+    }
+
+    // Verify no team plays > 7 consecutive games against the exact same opponent
+    const teamSchedules = new Map<string, string[]>();
+    for (const t of teams) teamSchedules.set(t.id, []);
+    for (let i = 0; i < order.length; i++) {
+      const g = schedule[order[i]];
+      teamSchedules.get(g.awayTeamId)!.push(g.homeTeamId);
+      teamSchedules.get(g.homeTeamId)!.push(g.awayTeamId);
+    }
+    for (const [, opps] of teamSchedules) {
+      let streak = 1;
+      for (let i = 1; i < opps.length; i++) {
+        streak = opps[i] === opps[i - 1] ? streak + 1 : 1;
+        expect(streak).toBeLessThanOrEqual(7);
+      }
+    }
+  });
+
+  it('TC-ELO-04: Baseline all-50 30-season convergence and season-reset independence', () => {
+    const res = runMonteCarloSimulation({
+      seasons: 30,
+      seed: 2026,
+    });
+
+    const meanAvgElo =
+      res.teamSummaries.reduce((sum, t) => sum + t.avgElo, 0) /
+      res.teamSummaries.length;
+    expect(meanAvgElo).toBeCloseTo(INITIAL_ELO, 6);
+
+    expect(res.userEloTrajectory.length).toBe(163);
+    expect(res.userEloTrajectory[0].meanElo).toBe(INITIAL_ELO);
+    expect(res.userEloTrajectory[0].stdDevElo).toBe(0);
+    expect(res.userTeamSummary.avgElo).toBeGreaterThanOrEqual(1485);
+    expect(res.userTeamSummary.avgElo).toBeLessThanOrEqual(1515);
+  });
+
+  it('TC-ELO-05: 1st Batter Power 100 significantly elevates team avgElo over 30 seasons', () => {
+    const baseRes = runMonteCarloSimulation({
+      userLineup: createBaselineLineup(),
+      seasons: 30,
+      seed: 2026,
+    });
+
+    const powerLineup = createBaselineLineup();
+    powerLineup[0].attributes.power = 100;
+    const expRes = runMonteCarloSimulation({
+      userLineup: powerLineup,
+      seasons: 30,
+      seed: 2026,
+    });
+
+    expect(expRes.userTeamSummary.avgElo).toBeGreaterThan(1515);
+    expect(expRes.userTeamSummary.avgElo - baseRes.userTeamSummary.avgElo).toBeGreaterThan(12);
   });
 });

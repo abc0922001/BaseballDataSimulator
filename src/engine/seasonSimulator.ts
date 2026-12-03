@@ -18,8 +18,9 @@ import {
   WOBA_WEIGHTS,
   createLeagueTeams,
 } from './constants.ts';
+import { INITIAL_ELO, computeGameEloUpdate } from './elo.ts';
 import { createEmptyCountingStats, simulateGame } from './gameSimulator.ts';
-import { generateMLBSchedule } from './scheduleGenerator.ts';
+import { generateMLBSchedule, getChronologicalGameOrder } from './scheduleGenerator.ts';
 
 export interface HeadToHeadRecord {
   wins: number;
@@ -242,6 +243,8 @@ export function simulateSeason(
   const teamSummariesMap = new Map<string, TeamSeasonSummary>();
   const teamBatterStatsMap = new Map<string, BatterCountingStats[]>();
   const h2hMap: HeadToHeadMap = new Map();
+  const userTeamId = activeTeams.find((t) => t.isUserTeam)?.id ?? activeTeams[0].id;
+  const userEloHistory: number[] = [INITIAL_ELO];
 
   for (const t of activeTeams) {
     teamMap.set(t.id, t);
@@ -269,6 +272,9 @@ export function simulateSeason(
       madePostseason: false,
       intradivisionW: 0,
       intradivisionL: 0,
+      elo: INITIAL_ELO,
+      peakElo: INITIAL_ELO,
+      valleyElo: INITIAL_ELO,
     });
     teamBatterStatsMap.set(
       t.id,
@@ -288,7 +294,10 @@ export function simulateSeason(
     h2hMap.set(loseKey, lRec);
   };
 
-  // Run all 2,430 games
+  // Run all 2,430 games in original schedule order to preserve deterministic PRNG alignment
+  const awayRunsArr = new Int16Array(seasonSchedule.length);
+  const homeRunsArr = new Int16Array(seasonSchedule.length);
+
   for (let i = 0; i < seasonSchedule.length; i++) {
     const sched = seasonSchedule[i];
     const awayTeam = teamMap.get(sched.awayTeamId)!;
@@ -304,6 +313,9 @@ export function simulateSeason(
       homeStats,
       rng
     );
+
+    awayRunsArr[i] = result.awayRuns;
+    homeRunsArr[i] = result.homeRuns;
 
     const awaySum = teamSummariesMap.get(sched.awayTeamId)!;
     const homeSum = teamSummariesMap.get(sched.homeTeamId)!;
@@ -331,6 +343,34 @@ export function simulateSeason(
         homeSum.intradivisionW += 1;
         awaySum.intradivisionL += 1;
       }
+    }
+  }
+
+  // Evaluate Elo chronologically across series-interleaved game order
+  const chronoOrder = getChronologicalGameOrder(seasonSchedule);
+  for (let step = 0; step < chronoOrder.length; step++) {
+    const idx = chronoOrder[step];
+    const sched = seasonSchedule[idx];
+    const awaySum = teamSummariesMap.get(sched.awayTeamId)!;
+    const homeSum = teamSummariesMap.get(sched.homeTeamId)!;
+
+    const eloUpd = computeGameEloUpdate(
+      awaySum.elo,
+      homeSum.elo,
+      awayRunsArr[idx],
+      homeRunsArr[idx]
+    );
+    awaySum.elo = eloUpd.newAwayElo;
+    homeSum.elo = eloUpd.newHomeElo;
+    if (awaySum.elo > awaySum.peakElo) awaySum.peakElo = awaySum.elo;
+    if (awaySum.elo < awaySum.valleyElo) awaySum.valleyElo = awaySum.elo;
+    if (homeSum.elo > homeSum.peakElo) homeSum.peakElo = homeSum.elo;
+    if (homeSum.elo < homeSum.valleyElo) homeSum.valleyElo = homeSum.elo;
+
+    if (sched.awayTeamId === userTeamId) {
+      userEloHistory.push(awaySum.elo);
+    } else if (sched.homeTeamId === userTeamId) {
+      userEloHistory.push(homeSum.elo);
     }
   }
 
@@ -451,5 +491,6 @@ export function simulateSeason(
     teams: teamSummaries,
     batters,
     leagueAverages,
+    userEloHistory,
   };
 }

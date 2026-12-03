@@ -2,11 +2,13 @@ import type {
   BatterConfig,
   BatterCountingStats,
   BatterStats,
+  EloTrajectoryPoint,
   LeagueAverages,
   MonteCarloResult,
   TeamMonteCarloSummary,
 } from './types.ts';
 import { WOBA_WEIGHTS, createLeagueTeams } from './constants.ts';
+import { INITIAL_ELO } from './elo.ts';
 import { createEmptyCountingStats } from './gameSimulator.ts';
 import { createPRNG } from './prng.ts';
 import { generateMLBSchedule } from './scheduleGenerator.ts';
@@ -39,16 +41,26 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
   const teams = createLeagueTeams(userLineup, userTeamId);
   const schedule = generateMLBSchedule(teams);
 
+  const TRAJECTORY_LEN = 163;
+  const trajSumDelta = new Float64Array(TRAJECTORY_LEN);
+  const trajSumSqDelta = new Float64Array(TRAJECTORY_LEN);
+  const trajMin = new Float64Array(TRAJECTORY_LEN).fill(Infinity);
+  const trajMax = new Float64Array(TRAJECTORY_LEN).fill(-Infinity);
+
   // Per-team accumulators across N seasons
   const teamAccMap = new Map<
     string,
     {
       wList: number[];
+      eloList: number[];
       totalG: number;
       totalW: number;
       totalL: number;
       totalR: number;
       totalRA: number;
+      totalElo: number;
+      peakElo: number;
+      valleyElo: number;
       divTitles: number;
       wildCards: number;
       postseasonBerths: number;
@@ -61,11 +73,15 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
   for (const t of teams) {
     teamAccMap.set(t.id, {
       wList: [],
+      eloList: [],
       totalG: 0,
       totalW: 0,
       totalL: 0,
       totalR: 0,
       totalRA: 0,
+      totalElo: 0,
+      peakElo: -Infinity,
+      valleyElo: Infinity,
       divTitles: 0,
       wildCards: 0,
       postseasonBerths: 0,
@@ -96,14 +112,27 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
     for (const tSum of seasonRes.teams) {
       const acc = teamAccMap.get(tSum.teamId)!;
       acc.wList.push(tSum.w);
+      acc.eloList.push(tSum.elo);
       acc.totalG += tSum.g;
       acc.totalW += tSum.w;
       acc.totalL += tSum.l;
       acc.totalR += tSum.r;
       acc.totalRA += tSum.ra;
+      acc.totalElo += tSum.elo;
+      if (tSum.peakElo > acc.peakElo) acc.peakElo = tSum.peakElo;
+      if (tSum.valleyElo < acc.valleyElo) acc.valleyElo = tSum.valleyElo;
       if (tSum.isDivisionChampion) acc.divTitles += 1;
       if (tSum.isWildCard) acc.wildCards += 1;
       if (tSum.madePostseason) acc.postseasonBerths += 1;
+    }
+
+    for (let g = 0; g < TRAJECTORY_LEN; g++) {
+      const val = seasonRes.userEloHistory[g] ?? INITIAL_ELO;
+      const d = val - INITIAL_ELO;
+      trajSumDelta[g] += d;
+      trajSumSqDelta[g] += d * d;
+      if (val < trajMin[g]) trajMin[g] = val;
+      if (val > trajMax[g]) trajMax[g] = val;
     }
 
     for (const bStat of seasonRes.batters) {
@@ -216,6 +245,18 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
     const stdDevW = nSeasons > 1 ? Math.sqrt(varianceW / (nSeasons - 1)) : 0;
     const margin95 = nSeasons > 1 ? 1.96 * (stdDevW / Math.sqrt(nSeasons)) : 0;
 
+    const avgElo = acc.totalElo / nSeasons;
+    const deltaElo = avgElo - INITIAL_ELO;
+    let varianceElo = 0;
+    let minElo = Infinity;
+    let maxElo = -Infinity;
+    for (const e of acc.eloList) {
+      if (e < minElo) minElo = e;
+      if (e > maxElo) maxElo = e;
+      varianceElo += (e - avgElo) * (e - avgElo);
+    }
+    const stdDevElo = nSeasons > 1 ? Math.sqrt(varianceElo / (nSeasons - 1)) : 0;
+
     teamSummaries.push({
       teamId: t.id,
       teamName: t.name,
@@ -241,6 +282,13 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
       divisionTitlePct: (acc.divTitles / nSeasons) * 100,
       wildCardPct: (acc.wildCards / nSeasons) * 100,
       postseasonBerthPct: (acc.postseasonBerths / nSeasons) * 100,
+      avgElo,
+      deltaElo,
+      stdDevElo,
+      minElo: minElo === Infinity ? INITIAL_ELO : minElo,
+      maxElo: maxElo === -Infinity ? INITIAL_ELO : maxElo,
+      peakElo: acc.peakElo === -Infinity ? INITIAL_ELO : acc.peakElo,
+      valleyElo: acc.valleyElo === Infinity ? INITIAL_ELO : acc.valleyElo,
     });
   }
 
@@ -291,6 +339,23 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
     .filter((b) => b.teamId === userTeamId)
     .sort((a, b) => a.slot - b.slot);
 
+  const userEloTrajectory: EloTrajectoryPoint[] = [];
+  for (let g = 0; g < TRAJECTORY_LEN; g++) {
+    const meanDelta = trajSumDelta[g] / nSeasons;
+    const meanElo = INITIAL_ELO + meanDelta;
+    const variance =
+      nSeasons > 1
+        ? Math.max(0, (trajSumSqDelta[g] - nSeasons * meanDelta * meanDelta) / (nSeasons - 1))
+        : 0;
+    userEloTrajectory.push({
+      game: g,
+      meanElo,
+      stdDevElo: Math.sqrt(variance),
+      minElo: trajMin[g] === Infinity ? INITIAL_ELO : trajMin[g],
+      maxElo: trajMax[g] === -Infinity ? INITIAL_ELO : trajMax[g],
+    });
+  }
+
   const elapsedMs = performance.now() - startTime;
 
   return {
@@ -303,5 +368,6 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
     userBatters,
     allBatters,
     leagueAverages,
+    userEloTrajectory,
   };
 }

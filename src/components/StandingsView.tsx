@@ -1,11 +1,13 @@
 import React from 'react';
-import { Award, BarChart3, Shield, TrendingUp, Trophy } from 'lucide-react';
+import { Award, BarChart3, Gauge, Shield, TrendingUp, Trophy } from 'lucide-react';
+import { INITIAL_ELO, computeExpectedWinProb } from '../engine/elo.ts';
 import type {
   DivisionId,
   LeagueId,
   MonteCarloResult,
   TeamMonteCarloSummary,
 } from '../engine/types.ts';
+import { EloChart } from './EloChart.tsx';
 
 interface StandingsViewProps {
   result: MonteCarloResult;
@@ -147,6 +149,78 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ result }) => {
         </div>
       </div>
 
+      {/* Elo Strength Rating & 162-Game Trajectory Panel */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-xs dark:shadow-lg transition-colors">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <Gauge className="w-5 h-5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              主角隊 Elo 實力評分與 162 場收斂軌跡 (每季開局重置 1500 · K=8 · MOV 勝分差加權)
+            </h2>
+          </div>
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+            對 1500 基準隊理論勝率：{(computeExpectedWinProb(u.avgElo, INITIAL_ELO) * 100).toFixed(1)}%
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+          {/* Left KPI Column */}
+          <div className="lg:col-span-4 space-y-3">
+            <div className="bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                季末平均 Elo (End-of-Season Elo)
+              </div>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                  {u.avgElo.toFixed(1)}
+                </span>
+                <span
+                  className={`text-xs font-mono font-semibold px-1.5 py-0.5 rounded ${
+                    u.deltaElo >= 0
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-400'
+                      : 'bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-400'
+                  }`}
+                >
+                  {u.deltaElo >= 0 ? '+' : ''}
+                  {u.deltaElo.toFixed(1)} vs 1500
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">季末波動與區間</div>
+                <div className="font-mono font-bold text-slate-900 dark:text-white mt-0.5">
+                  SD ±{u.stdDevElo.toFixed(1)}
+                </div>
+                <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                  [{u.minElo.toFixed(0)}, {u.maxElo.toFixed(0)}]
+                </div>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">季中歷史極值</div>
+                <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                  Peak {u.peakElo.toFixed(0)}
+                </div>
+                <div className="text-[10px] font-mono text-rose-600 dark:text-rose-400 mt-0.5">
+                  Valley {u.valleyElo.toFixed(0)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right SVG Chart Column */}
+          <div className="lg:col-span-8">
+            <EloChart
+              primaryTrajectory={result.userEloTrajectory}
+              primaryLabel={`${u.teamName} (${result.seasons}季)`}
+              seasons={result.seasons}
+            />
+          </div>
+        </div>
+      </div>
+
       {/* 6 Divisions Standings Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {LEAGUES.map((lgId) => (
@@ -182,6 +256,7 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ result }) => {
                           <th scope="col" className="py-1 px-1.5 text-right">敗</th>
                           <th scope="col" className="py-1 px-1.5 text-right">勝率</th>
                           <th scope="col" className="py-1 px-1.5 text-right">畢氏勝率</th>
+                          <th scope="col" className="py-1 px-1.5 text-right">Elo</th>
                           <th scope="col" className="py-1 px-1.5 text-right">R/G</th>
                           <th scope="col" className="py-1 px-1.5 text-right">得失差</th>
                           <th scope="col" className="py-1 px-1.5 text-right">封王%</th>
@@ -217,6 +292,17 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ result }) => {
                             </td>
                             <td className="py-1.5 px-1.5 text-right text-blue-600 dark:text-blue-400 font-semibold">
                               {t.avgPythWinPct.toFixed(3).replace(/^0/, '')}
+                            </td>
+                            <td
+                              className={`py-1.5 px-1.5 text-right font-semibold ${
+                                t.deltaElo > 3
+                                  ? 'text-indigo-600 dark:text-indigo-400'
+                                  : t.deltaElo < -3
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {t.avgElo.toFixed(0)}
                             </td>
                             <td className="py-1.5 px-1.5 text-right">
                               {t.avgRunsPerGame.toFixed(2)}
