@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react';
 import { GitCompare, Trash2, Upload } from 'lucide-react';
+import { formatGameRulesShortLabel } from '../engine/gameRules.ts';
 import type { ExperimentSnapshot } from '../engine/types.ts';
 import { EloChart } from './EloChart.tsx';
 
@@ -98,7 +99,18 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
                     {s.name}
                   </th>
                   <td className="py-2 px-2 font-sans text-slate-600 dark:text-slate-300">
-                    {s.mode === 'budget' ? '1800點預算' : '自由變因'} ({s.totalBudgetUsed}點)
+                    <div>
+                      {s.mode === 'budget' ? '1800點預算' : '自由變因'} ({s.totalBudgetUsed}點)
+                    </div>
+                    <div
+                      className={`text-[10px] font-semibold mt-0.5 ${
+                        (s.gameRules?.mode ?? s.result.gameRules?.mode) === 'mlbProGame'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      {formatGameRulesShortLabel(s.gameRules ?? s.result.gameRules)}
+                    </div>
                   </td>
                   <td className="py-2 px-2 text-right text-slate-500 dark:text-slate-400">
                     {s.seasons}季 (#{s.seed})
@@ -259,6 +271,17 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Ruleset Diff Notice when A and B use different rules */}
+        {formatGameRulesShortLabel(snapA.gameRules ?? snapA.result.gameRules) !==
+          formatGameRulesShortLabel(snapB.gameRules ?? snapB.result.gameRules) && (
+          <div className="text-[11px] px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 flex flex-wrap items-center gap-2">
+            <span className="font-bold">跨規則對照：</span>
+            <span>A 組為「{formatGameRulesShortLabel(snapA.gameRules ?? snapA.result.gameRules)}」</span>
+            <span>vs.</span>
+            <span>B 組為「{formatGameRulesShortLabel(snapB.gameRules ?? snapB.result.gameRules)}」</span>
+          </div>
+        )}
 
         {/* A vs B 162-Game Elo Trajectory Comparison */}
         {snapA.result.userEloTrajectory && snapB.result.userEloTrajectory && (

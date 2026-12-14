@@ -1,6 +1,21 @@
-import type { BatterConfig, BatterCountingStats, GameResult, PAOutcome, TeamConfig } from './types.ts';
+import type {
+  BatterConfig,
+  BatterCountingStats,
+  GameResult,
+  GameRulesConfig,
+  PAOutcome,
+  TeamConfig,
+} from './types.ts';
 import type { PRNG } from './prng.ts';
 import {
+  DEFAULT_STANDARD_RULES,
+  applyOffenseMultiplierToPAProbabilities,
+  computeBlowoutOffenseMultiplier,
+  normalizeGameRules,
+  resolveGuaranteedOnBasePA,
+} from './gameRules.ts';
+import {
+  computePAProbabilities,
   get1stTo3rdOn1BProb,
   get1stToHomeOn2BProb,
   get2ndTo3rdOnOutProb,
@@ -12,6 +27,7 @@ import {
   getSteal3BAttemptProb,
   getSteal3BSuccessProb,
   resolvePlateAppearance,
+  resolvePlateAppearanceFromProbabilities,
 } from './probability.ts';
 import { computeDeltaRE24, getHomeWinExpectancy } from './winExpectancy.ts';
 
@@ -71,7 +87,8 @@ export function applyPAOutcomeToBases(
   bases: BasesState,
   outs: number,
   battingStats: BatterCountingStats[],
-  rng: PRNG
+  rng: PRNG,
+  preventGIDP = false
 ): PlayContextResult {
   const bStat = battingStats[batterSlotIndex];
   const batterRunner: RunnerOnBase = {
@@ -215,7 +232,7 @@ export function applyPAOutcomeToBases(
   }
 
   // outcome === 'Out' (In-play out)
-  if (outs < 2 && bases.first) {
+  if (!preventGIDP && outs < 2 && bases.first) {
     const pGIDP = getGIDPProb(batterConfig.attributes.speed);
     if (rng() < pGIDP) {
       bStat.gidp += 1;
@@ -262,8 +279,79 @@ export function applyPAOutcomeToBases(
   return { runsScored, rbiCredited, outsAdded, isGIDP: false };
 }
 
+interface HalfInningRuleContext {
+  skipSteal: boolean;
+  isCooling: boolean;
+  isFullShutoff: boolean;
+  isSuddenDeathWalkOff: boolean;
+  offenseMultiplier: number;
+}
+
+function evaluateHalfInningRuleContext(
+  isBottom: boolean,
+  inning: number,
+  outs: number,
+  battingLead: number,
+  rules: GameRulesConfig
+): HalfInningRuleContext {
+  if (rules.mode !== 'mlbProGame') {
+    return {
+      skipSteal: false,
+      isCooling: false,
+      isFullShutoff: false,
+      isSuddenDeathWalkOff: false,
+      offenseMultiplier: 1.0,
+    };
+  }
+
+  const isSuddenDeathWalkOff =
+    isBottom &&
+    rules.decider12th.guaranteeWalkOffAtTwoOuts &&
+    inning >= rules.decider12th.maxInnings &&
+    outs === 2 &&
+    battingLead === 0;
+
+  const isCooling = battingLead >= rules.blowoutCooling.startLead;
+  const isFullShutoff = battingLead >= rules.blowoutCooling.fullLead;
+  const skipSteal =
+    isSuddenDeathWalkOff || (isCooling && rules.blowoutCooling.disableStealsWhenCooling);
+
+  let offenseMultiplier = 1.0;
+  if (isSuddenDeathWalkOff || (!isCooling && inning >= rules.decider12th.maxInnings)) {
+    offenseMultiplier = rules.decider12th.twelfthInningOffenseBoost;
+  } else if (isCooling) {
+    offenseMultiplier = computeBlowoutOffenseMultiplier(battingLead, rules.blowoutCooling);
+  }
+
+  return {
+    skipSteal,
+    isCooling,
+    isFullShutoff,
+    isSuddenDeathWalkOff,
+    offenseMultiplier,
+  };
+}
+
+function resolvePlateAppearanceWithRules(
+  batter: BatterConfig,
+  ctx: HalfInningRuleContext,
+  rng: PRNG
+): PAOutcome {
+  if (ctx.isSuddenDeathWalkOff) {
+    const baseProbs = computePAProbabilities(batter.attributes);
+    const boosted = applyOffenseMultiplierToPAProbabilities(baseProbs, ctx.offenseMultiplier);
+    return resolveGuaranteedOnBasePA(boosted, rng);
+  }
+  if (Math.abs(ctx.offenseMultiplier - 1.0) > 1e-9) {
+    const baseProbs = computePAProbabilities(batter.attributes);
+    const adjusted = applyOffenseMultiplierToPAProbabilities(baseProbs, ctx.offenseMultiplier);
+    return resolvePlateAppearanceFromProbabilities(adjusted, rng);
+  }
+  return resolvePlateAppearance(batter.attributes, rng);
+}
+
 /**
- * Simulates a full 9+ inning baseball game (with traditional extra innings, no ghost runners).
+ * Simulates a full 9+ inning baseball game (with traditional extra innings or MLB Pro Game rules).
  * Mutates awayStats and homeStats in place to avoid allocations during 72,900-game runs.
  */
 export function simulateGame(
@@ -273,8 +361,12 @@ export function simulateGame(
   awayStats: BatterCountingStats[],
   homeStats: BatterCountingStats[],
   rng: PRNG,
-  onInningStart?: (inning: number, isBottom: boolean, bases: BasesState) => void
+  onInningStart?: (inning: number, isBottom: boolean, bases: BasesState) => void,
+  gameRules?: GameRulesConfig
 ): GameResult {
+  const activeRules =
+    gameRules?.mode === 'mlbProGame' ? normalizeGameRules(gameRules) : DEFAULT_STANDARD_RULES;
+
   for (let i = 0; i < 9; i++) {
     awayStats[i].g += 1;
     homeStats[i].g += 1;
@@ -286,6 +378,30 @@ export function simulateGame(
   let homeBatterIdx = 0;
   let inning = 1;
 
+  let triggeredGuaranteedWalkOff = false;
+  let awayCooledPA = 0;
+  let homeCooledPA = 0;
+  let awayFullShutoffPA = 0;
+  let homeFullShutoffPA = 0;
+  let awayHadBlowoutLead = false;
+  let homeHadBlowoutLead = false;
+
+  const buildResult = (): GameResult => ({
+    gameId,
+    awayTeamId: awayTeam.id,
+    homeTeamId: homeTeam.id,
+    awayRuns,
+    homeRuns,
+    innings: inning,
+    triggeredGuaranteedWalkOff,
+    awayCooledPA,
+    homeCooledPA,
+    awayFullShutoffPA,
+    homeFullShutoffPA,
+    awayHadBlowoutLead,
+    homeHadBlowoutLead,
+  });
+
   while (true) {
     // --- TOP OF INNING (Away Team Batting) ---
     {
@@ -294,19 +410,42 @@ export function simulateGame(
       if (onInningStart) onInningStart(inning, false, bases);
 
       while (outs < 3) {
-        // Pre-PA Stolen Base Check
-        const stealEndedHalf = tryPrePlateAppearanceSteal(
-          bases,
-          outs,
-          awayStats,
-          inning,
+        const preCtx = evaluateHalfInningRuleContext(
           false,
-          homeRuns - awayRuns,
-          rng
+          inning,
+          outs,
+          awayRuns - homeRuns,
+          activeRules
         );
-        if (stealEndedHalf.outRecorded) {
-          outs += 1;
-          if (outs >= 3) break;
+
+        // Pre-PA Stolen Base Check
+        if (!preCtx.skipSteal) {
+          const stealEndedHalf = tryPrePlateAppearanceSteal(
+            bases,
+            outs,
+            awayStats,
+            inning,
+            false,
+            homeRuns - awayRuns,
+            rng
+          );
+          if (stealEndedHalf.outRecorded) {
+            outs += 1;
+            if (outs >= 3) break;
+          }
+        }
+
+        const paCtx = evaluateHalfInningRuleContext(
+          false,
+          inning,
+          outs,
+          awayRuns - homeRuns,
+          activeRules
+        );
+        if (paCtx.isCooling) {
+          awayCooledPA += 1;
+          awayHadBlowoutLead = true;
+          if (paCtx.isFullShutoff) awayFullShutoffPA += 1;
         }
 
         const slotIdx = awayBatterIdx;
@@ -316,7 +455,7 @@ export function simulateGame(
         const homeDiffBefore = homeRuns - awayRuns;
         const homeWEBefore = getHomeWinExpectancy(inning, false, outsBefore, baseMaskBefore, homeDiffBefore);
 
-        const outcome = resolvePlateAppearance(batter.attributes, rng);
+        const outcome = resolvePlateAppearanceWithRules(batter, paCtx, rng);
         const playResult = applyPAOutcomeToBases(
           outcome,
           slotIdx,
@@ -350,16 +489,9 @@ export function simulateGame(
       }
     }
 
-    // Check if Bottom of 9th is unnecessary because Home team already leads
+    // Check if Bottom of 9th+ is unnecessary because Home team already leads
     if (inning >= 9 && homeRuns > awayRuns) {
-      return {
-        gameId,
-        awayTeamId: awayTeam.id,
-        homeTeamId: homeTeam.id,
-        awayRuns,
-        homeRuns,
-        innings: inning,
-      };
+      return buildResult();
     }
 
     // --- BOTTOM OF INNING (Home Team Batting) ---
@@ -369,19 +501,45 @@ export function simulateGame(
       if (onInningStart) onInningStart(inning, true, bases);
 
       while (outs < 3) {
-        // Pre-PA Stolen Base Check
-        const stealEndedHalf = tryPrePlateAppearanceSteal(
-          bases,
-          outs,
-          homeStats,
-          inning,
+        const preCtx = evaluateHalfInningRuleContext(
           true,
+          inning,
+          outs,
           homeRuns - awayRuns,
-          rng
+          activeRules
         );
-        if (stealEndedHalf.outRecorded) {
-          outs += 1;
-          if (outs >= 3) break;
+
+        // Pre-PA Stolen Base Check
+        if (!preCtx.skipSteal) {
+          const stealEndedHalf = tryPrePlateAppearanceSteal(
+            bases,
+            outs,
+            homeStats,
+            inning,
+            true,
+            homeRuns - awayRuns,
+            rng
+          );
+          if (stealEndedHalf.outRecorded) {
+            outs += 1;
+            if (outs >= 3) break;
+          }
+        }
+
+        const paCtx = evaluateHalfInningRuleContext(
+          true,
+          inning,
+          outs,
+          homeRuns - awayRuns,
+          activeRules
+        );
+        if (paCtx.isCooling) {
+          homeCooledPA += 1;
+          homeHadBlowoutLead = true;
+          if (paCtx.isFullShutoff) homeFullShutoffPA += 1;
+        }
+        if (paCtx.isSuddenDeathWalkOff) {
+          triggeredGuaranteedWalkOff = true;
         }
 
         const slotIdx = homeBatterIdx;
@@ -391,7 +549,12 @@ export function simulateGame(
         const homeDiffBefore = homeRuns - awayRuns;
         const homeWEBefore = getHomeWinExpectancy(inning, true, outsBefore, baseMaskBefore, homeDiffBefore);
 
-        const outcome = resolvePlateAppearance(batter.attributes, rng);
+        const preventGIDP =
+          activeRules.mode === 'mlbProGame' &&
+          inning >= activeRules.decider12th.maxInnings &&
+          outs === 1 &&
+          homeRuns === awayRuns;
+        const outcome = resolvePlateAppearanceWithRules(batter, paCtx, rng);
         const playResult = applyPAOutcomeToBases(
           outcome,
           slotIdx,
@@ -399,7 +562,8 @@ export function simulateGame(
           bases,
           outs,
           homeStats,
-          rng
+          rng,
+          preventGIDP
         );
 
         homeRuns += playResult.runsScored;
@@ -427,28 +591,14 @@ export function simulateGame(
 
         // Walk-off win in Bottom 9+
         if (isWalkOff) {
-          return {
-            gameId,
-            awayTeamId: awayTeam.id,
-            homeTeamId: homeTeam.id,
-            awayRuns,
-            homeRuns,
-            innings: inning,
-          };
+          return buildResult();
         }
       }
     }
 
     // End of full inning: check if game is decided in inning 9+
     if (inning >= 9 && homeRuns !== awayRuns) {
-      return {
-        gameId,
-        awayTeamId: awayTeam.id,
-        homeTeamId: homeTeam.id,
-        awayRuns,
-        homeRuns,
-        innings: inning,
-      };
+      return buildResult();
     }
 
     inning += 1;

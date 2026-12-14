@@ -11,6 +11,7 @@ self.onmessage = (event: MessageEvent<SimulationWorkerRequest>) => {
       userTeamId: req.userTeamId ?? 'AL-E-1',
       seasons: req.seasons,
       seed: req.seed,
+      gameRules: req.gameRules,
       onProgress: (completedSeasons, totalSeasons) => {
         const progressMsg: SimulationWorkerResponse = {
           type: 'PROGRESS',

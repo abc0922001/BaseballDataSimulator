@@ -17,6 +17,14 @@ import {
   computeMovMultiplier,
 } from '../src/engine/elo.ts';
 import {
+  DEFAULT_MLB_PRO_GAME_RULES,
+  DEFAULT_STANDARD_RULES,
+  applyOffenseMultiplierToPAProbabilities,
+  computeBlowoutOffenseMultiplier,
+  normalizeGameRules,
+  resolveGuaranteedOnBasePA,
+} from '../src/engine/gameRules.ts';
+import {
   applyPAOutcomeToBases,
   createEmptyCountingStats,
   simulateGame,
@@ -659,5 +667,263 @@ describe('1.5 Team Elo Rating System Suite (TC-ELO-01 ~ 05)', () => {
 
     expect(expRes.userTeamSummary.avgElo).toBeGreaterThan(1515);
     expect(expRes.userTeamSummary.avgElo - baseRes.userTeamSummary.avgElo).toBeGreaterThan(12);
+  });
+});
+
+describe('1.6 MLB Pro Baseball Game Rules Suite (TC-GAME-01 ~ 06)', () => {
+  it('TC-GAME-01: Enforces 12-inning cap, 0 ties, and 2,430 W/L conservation in full season', () => {
+    const teams = createLeagueTeams();
+    const rng = createPRNG(202602);
+    const season = simulateSeason(1, teams, rng, undefined, DEFAULT_MLB_PRO_GAME_RULES);
+
+    const totalW = season.teams.reduce((sum, t) => sum + t.w, 0);
+    const totalL = season.teams.reduce((sum, t) => sum + t.l, 0);
+    expect(totalW).toBe(2430);
+    expect(totalL).toBe(2430);
+    expect(season.ruleImpact.maxInningsObserved).toBeLessThanOrEqual(12);
+    expect(season.ruleImpact.twelfthInningGames).toBeGreaterThan(0);
+
+    // Also verify 400 individual games never exceed 12 innings and never end tied
+    const awayStats = Array.from({ length: 9 }, () => createEmptyCountingStats());
+    const homeStats = Array.from({ length: 9 }, () => createEmptyCountingStats());
+    for (let i = 0; i < 400; i++) {
+      const res = simulateGame(
+        i + 1,
+        teams[0],
+        teams[1],
+        awayStats,
+        homeStats,
+        rng,
+        undefined,
+        DEFAULT_MLB_PRO_GAME_RULES
+      );
+      expect(res.innings).toBeLessThanOrEqual(12);
+      expect(res.awayRuns).not.toBe(res.homeRuns);
+    }
+  });
+
+  it('TC-GAME-02: 12th inning 2-out guaranteed walk-off never produces outs and attributes valid stats', () => {
+    const teams = createLeagueTeams();
+    const rng = createPRNG(88888);
+    let twelfthCount = 0;
+    let guaranteedWalkOffCount = 0;
+
+    const awayStats = Array.from({ length: 9 }, () => createEmptyCountingStats());
+    const homeStats = Array.from({ length: 9 }, () => createEmptyCountingStats());
+
+    for (let i = 0; i < 600; i++) {
+      const res = simulateGame(
+        i + 1,
+        teams[0],
+        teams[1],
+        awayStats,
+        homeStats,
+        rng,
+        undefined,
+        DEFAULT_MLB_PRO_GAME_RULES
+      );
+      if (res.innings === 12) twelfthCount += 1;
+      if (res.triggeredGuaranteedWalkOff) {
+        guaranteedWalkOffCount += 1;
+        expect(res.innings).toBe(12);
+        expect(res.homeRuns).toBeGreaterThan(res.awayRuns);
+      }
+    }
+
+    expect(twelfthCount).toBeGreaterThan(0);
+    expect(guaranteedWalkOffCount).toBeGreaterThan(0);
+
+    // Verify counting stat invariants & finite RE24/WPA across all batters
+    for (const st of [...awayStats, ...homeStats]) {
+      expect(st.pa).toBe(st.ab + st.bb);
+      expect(st.h).toBeLessThanOrEqual(st.ab);
+      expect(Number.isFinite(st.re24)).toBe(true);
+      expect(Number.isFinite(st.wpa)).toBe(true);
+    }
+
+    // Verify resolveGuaranteedOnBasePA never emits K or Out
+    const baseProbs = computePAProbabilities(teams[0].lineup[0].attributes);
+    for (let i = 0; i < 200; i++) {
+      const outcome = resolveGuaranteedOnBasePA(baseProbs, rng);
+      expect(outcome).not.toBe('K');
+      expect(outcome).not.toBe('Out');
+    }
+  });
+
+  it('TC-GAME-03: Blowout cooling curve monotonicity, trailing-team immunity, and steal suppression', () => {
+    const cfg = DEFAULT_MLB_PRO_GAME_RULES.blowoutCooling;
+
+    expect(computeBlowoutOffenseMultiplier(-10, cfg)).toBe(1.0);
+    expect(computeBlowoutOffenseMultiplier(0, cfg)).toBe(1.0);
+    expect(computeBlowoutOffenseMultiplier(7, cfg)).toBe(1.0);
+
+    const m8 = computeBlowoutOffenseMultiplier(8, cfg);
+    const m9 = computeBlowoutOffenseMultiplier(9, cfg);
+    const m10 = computeBlowoutOffenseMultiplier(10, cfg);
+    const m15 = computeBlowoutOffenseMultiplier(15, cfg);
+
+    expect(m8).toBeLessThan(1.0);
+    expect(m8).toBeGreaterThan(m9);
+    expect(m9).toBeGreaterThan(m10);
+    expect(m10).toBeCloseTo(cfg.minOffenseMultiplier, 8);
+    expect(m15).toBeCloseTo(cfg.minOffenseMultiplier, 8);
+
+    const baseProbs = computePAProbabilities({ contact: 50, power: 50, speed: 50, eye: 50 });
+    const cooledProbs = applyOffenseMultiplierToPAProbabilities(baseProbs, m10);
+    expect(cooledProbs.pBB).toBeLessThan(baseProbs.pBB);
+    expect(cooledProbs.pHitGivenAB).toBeLessThan(baseProbs.pHitGivenAB);
+    expect(cooledProbs.pHRGivenHit).toBeLessThan(baseProbs.pHRGivenHit);
+    const hitSum =
+      cooledProbs.pHRGivenHit +
+      cooledProbs.p3BGivenHit +
+      cooledProbs.p2BGivenHit +
+      cooledProbs.p1BGivenHit;
+    expect(hitSum).toBeCloseTo(1.0, 8);
+
+    // Verify steal suppression when cooling is active by putting fast runners on a blowout-leading team
+    const fastLineup = createBaselineLineup('FAST', true).map((b) => ({
+      ...b,
+      attributes: { contact: 90, power: 90, speed: 100, eye: 90 },
+    }));
+    const weakLineup = createBaselineLineup('WEAK', false).map((b) => ({
+      ...b,
+      attributes: { contact: 0, power: 0, speed: 0, eye: 0 },
+    }));
+    const teams = createLeagueTeams(fastLineup);
+    teams[1].lineup = weakLineup;
+
+    const rng = createPRNG(4242);
+    const cooledRules = normalizeGameRules({
+      ...DEFAULT_MLB_PRO_GAME_RULES,
+      blowoutCooling: {
+        startLead: 1,
+        fullLead: 1,
+        minOffenseMultiplier: 0.15,
+        disableStealsWhenCooling: true,
+      },
+    });
+    const fStats = Array.from({ length: 9 }, () => createEmptyCountingStats());
+    const wStats = Array.from({ length: 9 }, () => createEmptyCountingStats());
+    for (let g = 0; g < 30; g++) {
+      simulateGame(g + 1, teams[0], teams[1], fStats, wStats, rng, undefined, cooledRules);
+    }
+    const totalCooledStealAttempts = fStats.reduce((s, b) => s + b.sb + b.cs, 0);
+    // Once leading by >=1 run, steals are disabled; only tied-game steals can occur
+    expect(totalCooledStealAttempts).toBeLessThan(25);
+  });
+
+  it('TC-GAME-04: Strong powerhouse lineup experiences significant cooling & stat compression vs Standard MLB', () => {
+    const powerhouse = createBaselineLineup().map((b) => ({
+      ...b,
+      attributes: { contact: 75, power: 80, speed: 60, eye: 75 },
+    }));
+
+    const stdRes = runMonteCarloSimulation({
+      userLineup: powerhouse,
+      seasons: 15,
+      seed: 2026,
+      gameRules: DEFAULT_STANDARD_RULES,
+    });
+
+    const gameRes = runMonteCarloSimulation({
+      userLineup: powerhouse,
+      seasons: 15,
+      seed: 2026,
+      gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+    });
+
+    expect(gameRes.ruleImpact.maxInningsObserved).toBeLessThanOrEqual(12);
+    expect(gameRes.ruleImpact.userTeamCooledPA).toBeGreaterThan(100);
+    expect(gameRes.ruleImpact.userTeamCooledPAPct).toBeGreaterThan(
+      gameRes.ruleImpact.leagueCooledPAPct
+    );
+
+    // Strong lineup's R/G, OPS, and HR are compressed under blowout cooling
+    expect(gameRes.userTeamSummary.avgRunsPerGame).toBeLessThan(
+      stdRes.userTeamSummary.avgRunsPerGame - 0.30
+    );
+
+    const stdTeamOPS =
+      stdRes.userBatters.reduce((s, b) => s + b.ops, 0) / stdRes.userBatters.length;
+    const gameTeamOPS =
+      gameRes.userBatters.reduce((s, b) => s + b.ops, 0) / gameRes.userBatters.length;
+    const stdTeamHR = stdRes.userBatters.reduce((s, b) => s + b.hr, 0);
+    const gameTeamHR = gameRes.userBatters.reduce((s, b) => s + b.hr, 0);
+
+    expect(gameTeamOPS).toBeLessThan(stdTeamOPS);
+    expect(gameTeamHR).toBeLessThan(stdTeamHR);
+  });
+
+  it('TC-GAME-05: Deterministic Seed reproducibility in mlbProGame & zero-drift in standard mode', () => {
+    const lineup = createBaselineLineup();
+    lineup[0].attributes.power = 90;
+
+    const omitRes = runMonteCarloSimulation({
+      userLineup: lineup,
+      seasons: 5,
+      seed: 31415,
+    });
+    const stdExplicitRes = runMonteCarloSimulation({
+      userLineup: lineup,
+      seasons: 5,
+      seed: 31415,
+      gameRules: DEFAULT_STANDARD_RULES,
+    });
+
+    expect(stdExplicitRes.userTeamSummary).toEqual(omitRes.userTeamSummary);
+    expect(stdExplicitRes.userBatters).toEqual(omitRes.userBatters);
+
+    const gameRun1 = runMonteCarloSimulation({
+      userLineup: lineup,
+      seasons: 5,
+      seed: 31415,
+      gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+    });
+    const gameRun2 = runMonteCarloSimulation({
+      userLineup: lineup,
+      seasons: 5,
+      seed: 31415,
+      gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+    });
+
+    expect(gameRun1.userTeamSummary).toEqual(gameRun2.userTeamSummary);
+    expect(gameRun1.userBatters).toEqual(gameRun2.userBatters);
+    expect(gameRun1.ruleImpact).toEqual(gameRun2.ruleImpact);
+  });
+
+  it('TC-GAME-06: Edge-case parameter normalization clamps invalid inputs safely', () => {
+    const normalized = normalizeGameRules({
+      mode: 'mlbProGame',
+      blowoutCooling: {
+        startLead: 12,
+        fullLead: 6, // Inverted
+        minOffenseMultiplier: 0, // Below floor
+        disableStealsWhenCooling: true,
+      },
+      decider12th: {
+        maxInnings: 5, // Below 9
+        twelfthInningOffenseBoost: 10, // Above 3.0
+        guaranteeWalkOffAtTwoOuts: false, // Must remain true in mlbProGame
+      },
+    });
+
+    expect(normalized.blowoutCooling.startLead).toBe(12);
+    expect(normalized.blowoutCooling.fullLead).toBe(12);
+    expect(normalized.blowoutCooling.minOffenseMultiplier).toBe(0.05);
+    expect(normalized.decider12th.maxInnings).toBe(9);
+    expect(normalized.decider12th.twelfthInningOffenseBoost).toBe(3.0);
+    expect(normalized.decider12th.guaranteeWalkOffAtTwoOuts).toBe(true);
+
+    const mult = computeBlowoutOffenseMultiplier(12, normalized.blowoutCooling);
+    expect(Number.isFinite(mult)).toBe(true);
+    expect(mult).toBe(0.05);
+
+    const probs = applyOffenseMultiplierToPAProbabilities(
+      computePAProbabilities({ contact: 50, power: 50, speed: 50, eye: 50 }),
+      mult
+    );
+    const sum = probs.pHRGivenHit + probs.p3BGivenHit + probs.p2BGivenHit + probs.p1BGivenHit;
+    expect(Number.isFinite(sum)).toBe(true);
+    expect(sum).toBeCloseTo(1.0, 8);
   });
 });

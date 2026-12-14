@@ -5,6 +5,39 @@ export type PAOutcome = 'BB' | 'K' | 'Out' | '1B' | '2B' | '3B' | 'HR';
 
 export type ExperimentMode = 'free' | 'budget';
 
+export type GameRuleMode = 'standard' | 'mlbProGame';
+
+export interface BlowoutCoolingConfig {
+  startLead: number;
+  fullLead: number;
+  minOffenseMultiplier: number;
+  disableStealsWhenCooling: boolean;
+}
+
+export interface TwelfthInningDeciderConfig {
+  maxInnings: number;
+  twelfthInningOffenseBoost: number;
+  guaranteeWalkOffAtTwoOuts: boolean;
+}
+
+export interface GameRulesConfig {
+  mode: GameRuleMode;
+  blowoutCooling: BlowoutCoolingConfig;
+  decider12th: TwelfthInningDeciderConfig;
+}
+
+export interface RuleImpactSummary {
+  extraInningGames: number;
+  twelfthInningGames: number;
+  guaranteedWalkOffGames: number;
+  maxInningsObserved: number;
+  userTeamCooledPA: number;
+  userTeamFullShutoffPA: number;
+  userTeamCooledPAPct: number;
+  userTeamBlowoutGames: number;
+  leagueCooledPAPct: number;
+}
+
 export interface PlayerAttributes {
   contact: number; // 0-100
   power: number;   // 0-100
@@ -100,6 +133,13 @@ export interface GameResult {
   awayRuns: number;
   homeRuns: number;
   innings: number;
+  triggeredGuaranteedWalkOff?: boolean;
+  awayCooledPA?: number;
+  homeCooledPA?: number;
+  awayFullShutoffPA?: number;
+  homeFullShutoffPA?: number;
+  awayHadBlowoutLead?: boolean;
+  homeHadBlowoutLead?: boolean;
 }
 
 export interface TeamSeasonSummary {
@@ -170,6 +210,8 @@ export interface SeasonSimulationResult {
   batters: BatterStats[];
   leagueAverages: LeagueAverages;
   userEloHistory: number[];
+  gameRules: GameRulesConfig;
+  ruleImpact: RuleImpactSummary;
 }
 
 export interface TeamMonteCarloSummary {
@@ -217,6 +259,8 @@ export interface MonteCarloResult {
   allBatters: BatterStats[];
   leagueAverages: LeagueAverages;
   userEloTrajectory: EloTrajectoryPoint[];
+  gameRules: GameRulesConfig;
+  ruleImpact: RuleImpactSummary;
 }
 
 export interface ExperimentSnapshot {
@@ -229,6 +273,7 @@ export interface ExperimentSnapshot {
   seasons: number;
   totalBudgetUsed: number;
   userLineup: BatterConfig[];
+  gameRules?: GameRulesConfig;
   result: MonteCarloResult;
 }
 
@@ -238,6 +283,7 @@ export interface SimulationWorkerRequest {
   userTeamId?: string;
   seasons: number;
   seed: number;
+  gameRules?: GameRulesConfig;
 }
 
 export type SimulationWorkerResponse =

@@ -72,11 +72,12 @@ export function computePAProbabilities(attrs: PlayerAttributes): PAProbabilities
 }
 
 /**
- * Resolve a single Plate Appearance using three-stage random check.
+ * Resolve a single Plate Appearance from precomputed probabilities.
  */
-export function resolvePlateAppearance(attrs: PlayerAttributes, rng: PRNG): PAOutcome {
-  const probs = computePAProbabilities(attrs);
-
+export function resolvePlateAppearanceFromProbabilities(
+  probs: PAProbabilities,
+  rng: PRNG
+): PAOutcome {
   // Stage 1: Walk check
   if (rng() < probs.pBB) {
     return 'BB';
@@ -103,6 +104,13 @@ export function resolvePlateAppearance(attrs: PlayerAttributes, rng: PRNG): PAOu
     return 'K';
   }
   return 'Out';
+}
+
+/**
+ * Resolve a single Plate Appearance using three-stage random check.
+ */
+export function resolvePlateAppearance(attrs: PlayerAttributes, rng: PRNG): PAOutcome {
+  return resolvePlateAppearanceFromProbabilities(computePAProbabilities(attrs), rng);
 }
 
 /**

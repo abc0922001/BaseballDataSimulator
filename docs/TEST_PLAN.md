@@ -85,6 +85,20 @@
 - [ ] **TC-ELO-05（正向天賦單調性驗證）**：
   - 「第一棒長打 100」連續 30 季模擬之季末 `avgElo` 高於 `1515`，且顯著超越全 50 基準對照組 `+12` 分以上。
 
+### 1.6 MLB 職業棒球遊戲規則驗證 (TC-GAME-01 ~ 06)
+- [ ] **TC-GAME-01（12 局上限與 0 平手保證）**：
+  - 於 `mlbProGame` 模式下執行大量單場與完整賽季模擬，所有比賽局數皆 $\le 12$、`awayRuns !== homeRuns`，且全季勝場/敗場總和嚴格等於 `2,430 / 2,430`。
+- [ ] **TC-GAME-02（第 12 局 2 出局平手保底再見與數據歸屬）**：
+  - 大量模擬中可觀測到 `twelfthInningGames > 0` 與 `guaranteedWalkOffGames > 0`，`resolveGuaranteedOnBasePA` 絕不回傳 `K` 或 `Out`，且所有打者計數滿足 `PA === AB + BB` 與有限 `WPA / RE24`。
+- [ ] **TC-GAME-03（領先 8～10 分降溫曲線單調性與落後方豁免）**：
+  - 領先 $< 8$ 分或落後（負分差）時倍率恆為 `1.0`；領先 $8 \to 9 \to 10+$ 分倍率嚴格遞減至 `0.15`；降溫期間停用盜壘且安打類型機率總和嚴格等於 `1.0`。
+- [ ] **TC-GAME-04（強打線在遊戲規則下遭受數據壓縮驗證）**：
+  - 以全明星強打線在相同 Seed 對比 `standard` 與 `mlbProGame` 連續 15 季，驗證 `userTeamCooledPAPct > leagueCooledPAPct`、主角隊 `R/G` 顯著低於標準規則（$\Delta R/G < -0.30$）且打者 `OPS / HR` 遭到壓縮。
+- [ ] **TC-GAME-05（確定性 Seed 重現性 & Standard 零漂移）**：
+  - `mlbProGame` 相同 Seed 兩次執行結果 100% 一致；`standard` 模式顯式傳入與省略 `gameRules` 結果 100% 一致。
+- [ ] **TC-GAME-06（異常參數邊界正規化安全性）**：
+  - 當傳入 `startLead > fullLead`、`minOffenseMultiplier = 0` 或極端倍率時，`normalizeGameRules` 安全夾擠不產生 `NaN`/`Infinity`。
+
 ---
 
 ## 2. 核心實驗情境與手動 QA 檢核表 (User Scenario & UI QA Checklist)

@@ -5,16 +5,23 @@ import {
   createBaselineLineup,
   validateLineupBudget,
 } from './engine/constants.ts';
+import {
+  DEFAULT_STANDARD_RULES,
+  cloneGameRules,
+  formatGameRulesShortLabel,
+} from './engine/gameRules.ts';
 import { runMonteCarloSimulation } from './engine/monteCarloRunner.ts';
 import type {
   BatterConfig,
   ExperimentMode,
   ExperimentSnapshot,
+  GameRulesConfig,
   MonteCarloResult,
   SimulationWorkerRequest,
   SimulationWorkerResponse,
 } from './engine/types.ts';
 import { LineupEditor } from './components/LineupEditor.tsx';
+import { GameRulesPanel } from './components/GameRulesPanel.tsx';
 import { SimulationControls } from './components/SimulationControls.tsx';
 import { StandingsView } from './components/StandingsView.tsx';
 import { LeaderboardView } from './components/LeaderboardView.tsx';
@@ -49,6 +56,9 @@ export const App: React.FC = () => {
   const [lineup, setLineup] = useState<BatterConfig[]>(() => createBaselineLineup());
   const [mode, setMode] = useState<ExperimentMode>('free');
   const [lockSinglePlayer200, setLockSinglePlayer200] = useState<boolean>(false);
+  const [gameRules, setGameRules] = useState<GameRulesConfig>(() =>
+    cloneGameRules(DEFAULT_STANDARD_RULES)
+  );
   const [seasons, setSeasons] = useState<number>(30);
   const [seed, setSeed] = useState<number>(2026);
   const [useRandomSeed, setUseRandomSeed] = useState<boolean>(false);
@@ -170,7 +180,8 @@ export const App: React.FC = () => {
   const executeSimulation = (
     targetLineup: BatterConfig[],
     targetSeasons: number,
-    targetSeed: number
+    targetSeed: number,
+    targetRules: GameRulesConfig
   ) => {
     setIsRunning(true);
     setProgress({ completed: 0, total: targetSeasons });
@@ -211,6 +222,7 @@ export const App: React.FC = () => {
         userTeamId: 'AL-E-1',
         seasons: targetSeasons,
         seed: targetSeed,
+        gameRules: cloneGameRules(targetRules),
       };
       worker.postMessage(req);
     } else {
@@ -218,6 +230,7 @@ export const App: React.FC = () => {
         userLineup: targetLineup,
         seasons: targetSeasons,
         seed: targetSeed,
+        gameRules: targetRules,
       });
       setResult(res);
       setIsRunning(false);
@@ -246,6 +259,7 @@ export const App: React.FC = () => {
           ...b,
           attributes: { ...b.attributes },
         })),
+        gameRules: cloneGameRules(DEFAULT_STANDARD_RULES),
         result: res,
       },
     ]);
@@ -265,14 +279,15 @@ export const App: React.FC = () => {
     if (useRandomSeed) {
       setSeed(effectiveSeed);
     }
-    executeSimulation(lineup, seasons, effectiveSeed);
+    executeSimulation(lineup, seasons, effectiveSeed, gameRules);
   };
 
   const handleSaveSnapshot = (customName: string) => {
     if (!result) return;
+    const ruleTag = result.gameRules.mode === 'mlbProGame' ? ' · 遊戲規則' : '';
     const defaultName =
       customName ||
-      `實驗 #${snapshots.length + 1} (${mode === 'budget' ? '1800點' : '自由'} · ${result.seasons}季)`;
+      `實驗 #${snapshots.length + 1} (${mode === 'budget' ? '1800點' : '自由'}${ruleTag} · ${result.seasons}季)`;
     const newSnap: ExperimentSnapshot = {
       id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: defaultName,
@@ -286,6 +301,7 @@ export const App: React.FC = () => {
         ...b,
         attributes: { ...b.attributes },
       })),
+      gameRules: cloneGameRules(result.gameRules),
       result,
     };
     setSnapshots((prev) => [...prev, newSnap]);
@@ -297,6 +313,7 @@ export const App: React.FC = () => {
     setLockSinglePlayer200(snap.lockSinglePlayer200);
     setSeed(snap.seed);
     setSeasons(snap.seasons);
+    setGameRules(cloneGameRules(snap.gameRules ?? DEFAULT_STANDARD_RULES));
     setLineup(
       snap.userLineup.map((b) => ({
         ...b,
@@ -339,6 +356,11 @@ export const App: React.FC = () => {
             <span className="px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 hidden sm:inline">
               基準收斂: .250 / .320 / .400 · 4.5 R/G
             </span>
+            {gameRules.mode === 'mlbProGame' && (
+              <span className="px-2.5 py-1 rounded bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 font-semibold">
+                {formatGameRulesShortLabel(gameRules)}
+              </span>
+            )}
 
             {/* Theme Toggle Button */}
             <button
@@ -374,6 +396,13 @@ export const App: React.FC = () => {
           onChangeLineup={setLineup}
           onChangeMode={setMode}
           onChangeLock200={setLockSinglePlayer200}
+        />
+
+        {/* Section 1.5: Game Ruleset Selector */}
+        <GameRulesPanel
+          gameRules={gameRules}
+          disabled={isRunning}
+          onChangeGameRules={setGameRules}
         />
 
         {/* Section 2: Simulation & Snapshot Controls */}

@@ -3,12 +3,15 @@ import type {
   BatterCountingStats,
   BatterStats,
   EloTrajectoryPoint,
+  GameRulesConfig,
   LeagueAverages,
   MonteCarloResult,
+  RuleImpactSummary,
   TeamMonteCarloSummary,
 } from './types.ts';
 import { WOBA_WEIGHTS, createLeagueTeams } from './constants.ts';
 import { INITIAL_ELO } from './elo.ts';
+import { cloneGameRules, normalizeGameRules } from './gameRules.ts';
 import { createEmptyCountingStats } from './gameSimulator.ts';
 import { createPRNG } from './prng.ts';
 import { generateMLBSchedule } from './scheduleGenerator.ts';
@@ -23,6 +26,7 @@ export interface MonteCarloOptions {
   userTeamId?: string;
   seasons: number;
   seed: number;
+  gameRules?: GameRulesConfig;
   onProgress?: (completedSeasons: number, totalSeasons: number) => void;
 }
 
@@ -32,9 +36,11 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
     userTeamId = 'AL-E-1',
     seasons,
     seed,
+    gameRules,
     onProgress,
   } = options;
 
+  const activeRules = normalizeGameRules(gameRules);
   const startTime = performance.now();
   const nSeasons = Math.max(1, Math.round(seasons));
   const rng = createPRNG(seed);
@@ -106,8 +112,29 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
   let totalLgCS = 0;
   let totalLgGIDP = 0;
 
+  let totalExtraInningGames = 0;
+  let totalTwelfthInningGames = 0;
+  let totalGuaranteedWalkOffGames = 0;
+  let maxInningsObserved = 9;
+  let totalUserCooledPA = 0;
+  let totalUserFullShutoffPA = 0;
+  let totalUserCooledPAPct = 0;
+  let totalUserBlowoutGames = 0;
+  let totalLeagueCooledPAPct = 0;
+
   for (let s = 0; s < nSeasons; s++) {
-    const seasonRes = simulateSeason(s + 1, teams, rng, schedule);
+    const seasonRes = simulateSeason(s + 1, teams, rng, schedule, activeRules);
+
+    const ri = seasonRes.ruleImpact;
+    totalExtraInningGames += ri.extraInningGames;
+    totalTwelfthInningGames += ri.twelfthInningGames;
+    totalGuaranteedWalkOffGames += ri.guaranteedWalkOffGames;
+    if (ri.maxInningsObserved > maxInningsObserved) maxInningsObserved = ri.maxInningsObserved;
+    totalUserCooledPA += ri.userTeamCooledPA;
+    totalUserFullShutoffPA += ri.userTeamFullShutoffPA;
+    totalUserCooledPAPct += ri.userTeamCooledPAPct;
+    totalUserBlowoutGames += ri.userTeamBlowoutGames;
+    totalLeagueCooledPAPct += ri.leagueCooledPAPct;
 
     for (const tSum of seasonRes.teams) {
       const acc = teamAccMap.get(tSum.teamId)!;
@@ -358,6 +385,18 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
 
   const elapsedMs = performance.now() - startTime;
 
+  const ruleImpact: RuleImpactSummary = {
+    extraInningGames: totalExtraInningGames / nSeasons,
+    twelfthInningGames: totalTwelfthInningGames / nSeasons,
+    guaranteedWalkOffGames: totalGuaranteedWalkOffGames / nSeasons,
+    maxInningsObserved,
+    userTeamCooledPA: totalUserCooledPA / nSeasons,
+    userTeamFullShutoffPA: totalUserFullShutoffPA / nSeasons,
+    userTeamCooledPAPct: totalUserCooledPAPct / nSeasons,
+    userTeamBlowoutGames: totalUserBlowoutGames / nSeasons,
+    leagueCooledPAPct: totalLeagueCooledPAPct / nSeasons,
+  };
+
   return {
     seasons: nSeasons,
     seed,
@@ -369,5 +408,7 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
     allBatters,
     leagueAverages,
     userEloTrajectory,
+    gameRules: cloneGameRules(activeRules),
+    ruleImpact,
   };
 }

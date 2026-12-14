@@ -2,8 +2,10 @@ import type {
   BatterCountingStats,
   BatterStats,
   DivisionId,
+  GameRulesConfig,
   LeagueAverages,
   LeagueId,
+  RuleImpactSummary,
   ScheduleGame,
   SeasonSimulationResult,
   TeamConfig,
@@ -19,6 +21,7 @@ import {
   createLeagueTeams,
 } from './constants.ts';
 import { INITIAL_ELO, computeGameEloUpdate } from './elo.ts';
+import { cloneGameRules, normalizeGameRules } from './gameRules.ts';
 import { createEmptyCountingStats, simulateGame } from './gameSimulator.ts';
 import { generateMLBSchedule, getChronologicalGameOrder } from './scheduleGenerator.ts';
 
@@ -234,8 +237,10 @@ export function simulateSeason(
   seasonIndex: number,
   teams: TeamConfig[],
   rng: PRNG,
-  schedule?: ScheduleGame[]
+  schedule?: ScheduleGame[],
+  gameRules?: GameRulesConfig
 ): SeasonSimulationResult {
+  const activeRules = normalizeGameRules(gameRules);
   const activeTeams = teams.length === 30 ? teams : createLeagueTeams();
   const seasonSchedule = schedule ?? generateMLBSchedule();
 
@@ -298,6 +303,15 @@ export function simulateSeason(
   const awayRunsArr = new Int16Array(seasonSchedule.length);
   const homeRunsArr = new Int16Array(seasonSchedule.length);
 
+  let extraInningGames = 0;
+  let twelfthInningGames = 0;
+  let guaranteedWalkOffGames = 0;
+  let maxInningsObserved = 9;
+  let userTeamCooledPA = 0;
+  let userTeamFullShutoffPA = 0;
+  let userTeamBlowoutGames = 0;
+  let leagueCooledPA = 0;
+
   for (let i = 0; i < seasonSchedule.length; i++) {
     const sched = seasonSchedule[i];
     const awayTeam = teamMap.get(sched.awayTeamId)!;
@@ -311,8 +325,29 @@ export function simulateSeason(
       homeTeam,
       awayStats,
       homeStats,
-      rng
+      rng,
+      undefined,
+      activeRules
     );
+
+    if (result.innings >= 10) extraInningGames += 1;
+    if (result.innings >= activeRules.decider12th.maxInnings) twelfthInningGames += 1;
+    if (result.triggeredGuaranteedWalkOff) guaranteedWalkOffGames += 1;
+    if (result.innings > maxInningsObserved) maxInningsObserved = result.innings;
+
+    const awayCooled = result.awayCooledPA ?? 0;
+    const homeCooled = result.homeCooledPA ?? 0;
+    leagueCooledPA += awayCooled + homeCooled;
+
+    if (sched.awayTeamId === userTeamId) {
+      userTeamCooledPA += awayCooled;
+      userTeamFullShutoffPA += result.awayFullShutoffPA ?? 0;
+      if (result.awayHadBlowoutLead) userTeamBlowoutGames += 1;
+    } else if (sched.homeTeamId === userTeamId) {
+      userTeamCooledPA += homeCooled;
+      userTeamFullShutoffPA += result.homeFullShutoffPA ?? 0;
+      if (result.homeHadBlowoutLead) userTeamBlowoutGames += 1;
+    }
 
     awayRunsArr[i] = result.awayRuns;
     homeRunsArr[i] = result.homeRuns;
@@ -486,11 +521,27 @@ export function simulateSeason(
     }
   }
 
+  const userBatterList = teamBatterStatsMap.get(userTeamId) ?? [];
+  const userTeamTotalPA = userBatterList.reduce((acc, b) => acc + b.pa, 0);
+  const ruleImpact: RuleImpactSummary = {
+    extraInningGames,
+    twelfthInningGames,
+    guaranteedWalkOffGames,
+    maxInningsObserved,
+    userTeamCooledPA,
+    userTeamFullShutoffPA,
+    userTeamCooledPAPct: userTeamTotalPA > 0 ? (userTeamCooledPA / userTeamTotalPA) * 100 : 0,
+    userTeamBlowoutGames,
+    leagueCooledPAPct: lgPA > 0 ? (leagueCooledPA / lgPA) * 100 : 0,
+  };
+
   return {
     seasonIndex,
     teams: teamSummaries,
     batters,
     leagueAverages,
     userEloHistory,
+    gameRules: cloneGameRules(activeRules),
+    ruleImpact,
   };
 }
