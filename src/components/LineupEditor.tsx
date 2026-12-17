@@ -22,12 +22,13 @@ import {
   validateLineupBudget,
 } from '../engine/constants.ts';
 import { estimateTheoreticalSlashLine } from '../engine/probability.ts';
-import type { BatterConfig, ExperimentMode, PlayerAttributes } from '../engine/types.ts';
+import type { BatterConfig, CompetitionMode, ExperimentMode, PlayerAttributes } from '../engine/types.ts';
 
 interface LineupEditorProps {
   lineup: BatterConfig[];
   mode: ExperimentMode;
   lockSinglePlayer200: boolean;
+  competitionMode?: CompetitionMode;
   onChangeLineup: (newLineup: BatterConfig[]) => void;
   onChangeMode: (newMode: ExperimentMode) => void;
   onChangeLock200: (locked: boolean) => void;
@@ -49,6 +50,7 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
   lineup,
   mode,
   lockSinglePlayer200,
+  competitionMode = 'mlb30',
   onChangeLineup,
   onChangeMode,
   onChangeLock200,
@@ -187,7 +189,9 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
             主角隊 1～9 棒打線配置實驗室 (Lineup & Point Pool)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            其餘 29 支對照組球隊全能力恆定為 50，確保勝率與進階數據變化 100% 來自受測打線
+            {competitionMode === 'ranked100'
+              ? '將以此 1～9 棒打線挑戰 99 支隱藏 Elo 1200–1900 對手（主角無隱藏 Elo，全聯盟開季 1500 起跑）'
+              : '其餘 29 支對照組球隊全能力恆定為 50，確保勝率與進階數據變化 100% 來自受測打線'}
           </p>
         </div>
 

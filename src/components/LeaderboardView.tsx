@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Filter, ListOrdered } from 'lucide-react';
-import type { BatterStats, MonteCarloResult } from '../engine/types.ts';
+import { getRankedScaleFactor } from '../engine/rankedMode.ts';
+import type { BatterStats, MonteCarloResult, RankedStatScale } from '../engine/types.ts';
 
 interface LeaderboardViewProps {
   result: MonteCarloResult;
+  statScale?: RankedStatScale;
+  onChangeStatScale?: (scale: RankedStatScale) => void;
 }
 
 type SortKey =
@@ -62,8 +65,17 @@ const COLUMNS: readonly {
   { key: 're24', label: 'RE24', title: '24 狀態期望得分貢獻值', highlight: true },
 ];
 
-export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ result }) => {
+export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
+  result,
+  statScale = 'raw1000',
+  onChangeStatScale,
+}) => {
+  const isRanked = result.competitionMode === 'ranked100';
+  const gamesPerSeason = result.gamesPerSeason ?? 1000;
+  const scaleFactor = isRanked ? getRankedScaleFactor(statScale, gamesPerSeason) : 1;
+
   const [scope, setScope] = useState<ScopeMode>('user');
+  const effectiveScope: ScopeMode = isRanked ? 'user' : scope;
   const [sortKey, setSortKey] = useState<SortKey>('slot');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [sortAnnouncement, setSortAnnouncement] = useState<string>('');
@@ -103,7 +115,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ result }) => {
 
   const rows = useMemo(() => {
     const baseList: BatterStats[] =
-      scope === 'user' ? [...result.userBatters] : [...result.allBatters];
+      effectiveScope === 'user' ? [...result.userBatters] : [...result.allBatters];
 
     baseList.sort((a, b) => {
       const valA = a[sortKey];
@@ -112,11 +124,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ result }) => {
       return sortAsc ? valA - valB : valB - valA;
     });
 
-    if (scope === 'top50') {
+    if (effectiveScope === 'top50') {
       return baseList.slice(0, 50);
     }
     return baseList;
-  }, [result, scope, sortKey, sortAsc]);
+  }, [result, effectiveScope, sortKey, sortAsc]);
 
   const formatStat = (b: BatterStats, key: SortKey): string => {
     switch (key) {
@@ -127,19 +139,21 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ result }) => {
       case 'r':
       case 'bb':
       case 'k':
-        return b[key].toFixed(0);
+        return (b[key] * scaleFactor).toFixed(0);
       case 'hr':
       case 'sb':
       case 'cs':
       case 'gidp':
       case 'war':
       case 're24':
-        return b[key].toFixed(1);
+        return (b[key] * scaleFactor).toFixed(1);
       case 'opsPlus':
       case 'wrcPlus':
         return b[key].toFixed(0);
-      case 'wpa':
-        return (b.wpa >= 0 ? '+' : '') + b.wpa.toFixed(2);
+      case 'wpa': {
+        const scaledWpa = b.wpa * scaleFactor;
+        return (scaledWpa >= 0 ? '+' : '') + scaledWpa.toFixed(2);
+      }
       case 'avg':
       case 'obp':
       case 'slg':
@@ -162,79 +176,116 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ result }) => {
               打者基礎與進階數據排行榜 (Sabermetrics Leaderboard)
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              點擊任一欄位表頭即可切換升降冪排序（所有計數為單季 162 場平均產量）
+              {isRanked
+                ? `點擊任一欄位表頭即可切換升降冪排序（目前顯示：${
+                    statScale === 'per162'
+                      ? '換算 162 場 MLB 單季平均產量'
+                      : `單季 ${gamesPerSeason.toLocaleString()} 場平均產量`
+                  }）`
+                : '點擊任一欄位表頭即可切換升降冪排序（所有計數為單季 162 場平均產量）'}
             </p>
           </div>
         </div>
 
-        {/* Scope Selector */}
-        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-lg border border-slate-200 dark:border-slate-800">
-          <Filter className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 ml-1.5" aria-hidden="true" />
-          <button
-            type="button"
-            onClick={() => {
-              runWithOptionalViewTransition('user', () => {
-                setScope('user');
-                setSortKey('slot');
-                setSortAsc(true);
-                setSortAnnouncement('已切換為僅主角隊 1～9 棒，依棒次升冪排序');
-              });
-            }}
-            className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
-              scope === 'user'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            僅主角隊 1～9 棒
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const nextKey = sortKey === 'slot' ? 'wrcPlus' : sortKey;
-              const nextAsc = sortKey === 'slot' ? false : sortAsc;
-              runWithOptionalViewTransition('top50', () => {
-                setScope('top50');
+        {/* Scope Selector / Ranked Scale Switcher */}
+        {isRanked ? (
+          onChangeStatScale && (
+            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-lg border border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                aria-pressed={statScale === 'raw1000'}
+                onClick={() => onChangeStatScale('raw1000')}
+                className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                  statScale === 'raw1000'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {gamesPerSeason.toLocaleString()} 場原始產量
+              </button>
+              <button
+                type="button"
+                aria-pressed={statScale === 'per162'}
+                onClick={() => onChangeStatScale('per162')}
+                className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                  statScale === 'per162'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                換算 162 場產量
+              </button>
+            </div>
+          )
+        ) : (
+          <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-lg border border-slate-200 dark:border-slate-800">
+            <Filter className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 ml-1.5" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => {
+                runWithOptionalViewTransition('user', () => {
+                  setScope('user');
+                  setSortKey('slot');
+                  setSortAsc(true);
+                  setSortAnnouncement('已切換為僅主角隊 1～9 棒，依棒次升冪排序');
+                });
+              }}
+              className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                effectiveScope === 'user'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              僅主角隊 1～9 棒
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextKey = sortKey === 'slot' ? 'wrcPlus' : sortKey;
+                const nextAsc = sortKey === 'slot' ? false : sortAsc;
+                runWithOptionalViewTransition('top50', () => {
+                  setScope('top50');
+                  if (sortKey === 'slot') {
+                    setSortKey('wrcPlus');
+                    setSortAsc(false);
+                  }
+                  setSortAnnouncement(
+                    `已切換為全聯盟 Top 50，依 ${COLUMNS.find((c) => c.key === nextKey)?.label ?? nextKey} ${nextAsc ? '升冪' : '降冪'}排序`
+                  );
+                });
+              }}
+              className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                effectiveScope === 'top50'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              全聯盟 Top 50
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextKey = sortKey === 'slot' ? 'wrcPlus' : sortKey;
+                const nextAsc = sortKey === 'slot' ? false : sortAsc;
+                setScope('all270');
                 if (sortKey === 'slot') {
                   setSortKey('wrcPlus');
                   setSortAsc(false);
                 }
                 setSortAnnouncement(
-                  `已切換為全聯盟 Top 50，依 ${COLUMNS.find((c) => c.key === nextKey)?.label ?? nextKey} ${nextAsc ? '升冪' : '降冪'}排序`
+                  `已切換為全聯盟 270 人，依 ${COLUMNS.find((c) => c.key === nextKey)?.label ?? nextKey} ${nextAsc ? '升冪' : '降冪'}排序`
                 );
-              });
-            }}
-            className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
-              scope === 'top50'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            全聯盟 Top 50
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const nextKey = sortKey === 'slot' ? 'wrcPlus' : sortKey;
-              const nextAsc = sortKey === 'slot' ? false : sortAsc;
-              setScope('all270');
-              if (sortKey === 'slot') {
-                setSortKey('wrcPlus');
-                setSortAsc(false);
-              }
-              setSortAnnouncement(
-                `已切換為全聯盟 270 人，依 ${COLUMNS.find((c) => c.key === nextKey)?.label ?? nextKey} ${nextAsc ? '升冪' : '降冪'}排序`
-              );
-            }}
-            className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
-              scope === 'all270'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            全聯盟 270 人
-          </button>
-        </div>
+              }}
+              className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                effectiveScope === 'all270'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              全聯盟 270 人
+            </button>
+          </div>
+        )}
       </div>
 
       <p role="status" className="visually-hidden">
@@ -341,12 +392,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ result }) => {
                   const valStr = formatStat(b, col.key);
                   let colorClass = '';
                   if (col.key === 'war') {
+                    const scaledWar = b.war * scaleFactor;
                     colorClass =
-                      b.war >= 5.0
+                      scaledWar >= 5.0
                         ? 'text-amber-600 dark:text-amber-400 font-bold'
-                        : b.war >= 2.0
+                        : scaledWar >= 2.0
                         ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                        : b.war < 0
+                        : scaledWar < 0
                         ? 'text-rose-600 dark:text-rose-400'
                         : 'text-slate-700 dark:text-slate-200';
                   } else if (col.key === 'opsPlus' || col.key === 'wrcPlus') {
@@ -357,10 +409,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ result }) => {
                         ? 'text-rose-600 dark:text-rose-400'
                         : 'text-slate-700 dark:text-slate-200';
                   } else if (col.key === 'wpa' || col.key === 're24') {
+                    const scaledVal = b[col.key] * scaleFactor;
                     colorClass =
-                      b[col.key] > 0.5
+                      scaledVal > 0.5
                         ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                        : b[col.key] < -0.5
+                        : scaledVal < -0.5
                         ? 'text-rose-600 dark:text-rose-400'
                         : 'text-slate-600 dark:text-slate-300';
                   } else if (col.highlight) {

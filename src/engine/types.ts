@@ -5,6 +5,80 @@ export type PAOutcome = 'BB' | 'K' | 'Out' | '1B' | '2B' | '3B' | 'HR';
 
 export type ExperimentMode = 'free' | 'budget';
 
+export type CompetitionMode = 'mlb30' | 'ranked100';
+
+export type RankedStatScale = 'raw1000' | 'per162';
+
+export type RankedArchetype = 'balanced' | 'slugger' | 'contact' | 'speed' | 'patient';
+
+export interface RankedModeConfig {
+  opponentCount: number;
+  eloMean: number;
+  eloStdDev: number;
+  eloMin: number;
+  eloMax: number;
+  gamesPerSeason: number;
+}
+
+export interface RankedTeamSummary {
+  teamId: string;
+  teamName: string;
+  teamAbbrev: string;
+  isUserTeam: boolean;
+  archetype: RankedArchetype | 'custom';
+  hiddenElo: number | null;
+  eloRank: number;
+  recordRank: number;
+  avgEloRank: number;
+  medianEloRank: number;
+  bestEloRank: number;
+  worstEloRank: number;
+  avgRecordRank: number;
+  bestRecordRank: number;
+  worstRecordRank: number;
+  avgG: number;
+  avgW: number;
+  avgL: number;
+  stdDevW: number;
+  avgWinPct: number;
+  avgR: number;
+  avgRA: number;
+  avgRunDiff: number;
+  avgRunsPerGame: number;
+  avgRunsAllowedPerGame: number;
+  avgPythWinPct: number;
+  avgPythW: number;
+  avgElo: number;
+  deltaElo: number;
+  stdDevElo: number;
+  minElo: number;
+  maxElo: number;
+  peakElo: number;
+  valleyElo: number;
+  rank1Pct: number;
+  top10Pct: number;
+  top25Pct: number;
+  top50Pct: number;
+}
+
+export interface RankedDistributionBin {
+  minElo: number;
+  maxElo: number;
+  count: number;
+}
+
+export interface RankedSimulationSummary {
+  config: RankedModeConfig;
+  totalTeams: number;
+  opponentHiddenEloMean: number;
+  opponentHiddenEloStdDev: number;
+  opponentHiddenEloMin: number;
+  opponentHiddenEloMax: number;
+  distributionBins: RankedDistributionBin[];
+  userTeam: RankedTeamSummary;
+  standings: RankedTeamSummary[];
+}
+
 export type GameRuleMode = 'standard' | 'mlbProGame';
 
 export interface BlowoutCoolingConfig {
@@ -252,6 +326,8 @@ export interface MonteCarloResult {
   seasons: number;
   seed: number;
   elapsedMs: number;
+  competitionMode?: CompetitionMode;
+  gamesPerSeason?: number;
   userTeamId: string;
   userTeamSummary: TeamMonteCarloSummary;
   teamSummaries: TeamMonteCarloSummary[];
@@ -261,6 +337,7 @@ export interface MonteCarloResult {
   userEloTrajectory: EloTrajectoryPoint[];
   gameRules: GameRulesConfig;
   ruleImpact: RuleImpactSummary;
+  rankedSummary?: RankedSimulationSummary;
 }
 
 export interface ExperimentSnapshot {
@@ -268,6 +345,8 @@ export interface ExperimentSnapshot {
   name: string;
   createdAt: string;
   mode: ExperimentMode;
+  competitionMode?: CompetitionMode;
+  gamesPerSeason?: number;
   lockSinglePlayer200: boolean;
   seed: number;
   seasons: number;
@@ -279,6 +358,8 @@ export interface ExperimentSnapshot {
 
 export interface SimulationWorkerRequest {
   type: 'RUN_SIMULATION';
+  competitionMode?: CompetitionMode;
+  rankedConfig?: Partial<RankedModeConfig>;
   userLineup: BatterConfig[];
   userTeamId?: string;
   seasons: number;

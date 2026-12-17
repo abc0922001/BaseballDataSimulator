@@ -18,7 +18,41 @@ const PAD_TOP = 18;
 const PAD_BOTTOM = 28;
 const PLOT_WIDTH = SVG_WIDTH - PAD_LEFT - PAD_RIGHT;
 const PLOT_HEIGHT = SVG_HEIGHT - PAD_TOP - PAD_BOTTOM;
-const X_TICKS = [0, 27, 54, 81, 108, 135, 162] as const;
+
+function buildXTicks(maxGame: number): number[] {
+  if (maxGame === 162) {
+    return [0, 27, 54, 81, 108, 135, 162];
+  }
+  if (maxGame === 1000) {
+    return [0, 200, 400, 600, 800, 1000];
+  }
+  const steps = 5;
+  const ticks: number[] = [];
+  for (let i = 0; i <= steps; i++) {
+    ticks.push(Math.round((maxGame * i) / steps));
+  }
+  return ticks;
+}
+
+function findClosestTrajectoryPoint(
+  trajectory: EloTrajectoryPoint[] | undefined,
+  targetGame: number
+): EloTrajectoryPoint | undefined {
+  if (!trajectory || trajectory.length === 0) return undefined;
+  let best = trajectory[0];
+  let bestDiff = Math.abs(best.game - targetGame);
+  for (let i = 1; i < trajectory.length; i++) {
+    const pt = trajectory[i];
+    const diff = Math.abs(pt.game - targetGame);
+    if (diff < bestDiff) {
+      best = pt;
+      bestDiff = diff;
+    } else if (pt.game > targetGame) {
+      break;
+    }
+  }
+  return best;
+}
 
 export const EloChart: React.FC<EloChartProps> = ({
   primaryTrajectory,
@@ -29,7 +63,11 @@ export const EloChart: React.FC<EloChartProps> = ({
 }) => {
   const [hoverGame, setHoverGame] = useState<number | null>(null);
   const isCompareMode = Boolean(secondaryTrajectory && secondaryTrajectory.length > 0);
-  const maxGame = Math.max(1, primaryTrajectory.length - 1);
+  const maxGame = Math.max(
+    1,
+    primaryTrajectory[primaryTrajectory.length - 1]?.game ?? primaryTrajectory.length - 1
+  );
+  const xTicks = useMemo(() => buildXTicks(maxGame), [maxGame]);
 
   const bounds = useMemo(() => {
     let rawMin = 1460;
@@ -135,10 +173,8 @@ export const EloChart: React.FC<EloChartProps> = ({
   }, [primaryTrajectory, seasons, isCompareMode]);
 
   const activeGame = hoverGame ?? maxGame;
-  const activePrimary =
-    primaryTrajectory[Math.min(activeGame, primaryTrajectory.length - 1)];
-  const activeSecondary =
-    secondaryTrajectory?.[Math.min(activeGame, secondaryTrajectory.length - 1)];
+  const activePrimary = findClosestTrajectoryPoint(primaryTrajectory, activeGame);
+  const activeSecondary = findClosestTrajectoryPoint(secondaryTrajectory, activeGame);
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -224,7 +260,7 @@ export const EloChart: React.FC<EloChartProps> = ({
           viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
           className="w-full h-auto select-none touch-pan-y"
           role="img"
-          aria-label={`${primaryLabel} 162 場 Elo 走勢圖，G162 數值為 ${
+          aria-label={`${primaryLabel} ${maxGame} 場 Elo 走勢圖，G${maxGame} 數值為 ${
             primaryTrajectory[primaryTrajectory.length - 1]?.meanElo.toFixed(1) ?? '1500.0'
           }`}
           onPointerMove={handlePointerMove}
@@ -266,7 +302,7 @@ export const EloChart: React.FC<EloChartProps> = ({
           })}
 
           {/* Vertical X Ticks */}
-          {X_TICKS.map((tick) => {
+          {xTicks.map((tick) => {
             const x = toX(tick);
             return (
               <g key={tick}>
@@ -368,9 +404,9 @@ export const EloChart: React.FC<EloChartProps> = ({
                 x={toX(singleSeasonExtrema.peak.game)}
                 y={Math.max(PAD_TOP + 10, toY(singleSeasonExtrema.peak.meanElo) - 7)}
                 textAnchor={
-                  singleSeasonExtrema.peak.game > 135
+                  singleSeasonExtrema.peak.game > maxGame * 0.84
                     ? 'end'
-                    : singleSeasonExtrema.peak.game < 25
+                    : singleSeasonExtrema.peak.game < maxGame * 0.15
                     ? 'start'
                     : 'middle'
                 }
@@ -393,9 +429,9 @@ export const EloChart: React.FC<EloChartProps> = ({
                   toY(singleSeasonExtrema.valley.meanElo) + 12
                 )}
                 textAnchor={
-                  singleSeasonExtrema.valley.game > 135
+                  singleSeasonExtrema.valley.game > maxGame * 0.84
                     ? 'end'
-                    : singleSeasonExtrema.valley.game < 25
+                    : singleSeasonExtrema.valley.game < maxGame * 0.15
                     ? 'start'
                     : 'middle'
                 }

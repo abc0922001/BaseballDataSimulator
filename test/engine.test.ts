@@ -30,6 +30,12 @@ import {
   simulateGame,
 } from '../src/engine/gameSimulator.ts';
 import { runMonteCarloSimulation } from '../src/engine/monteCarloRunner.ts';
+import {
+  DEFAULT_RANKED_CONFIG,
+  generateRankedOpponents,
+  getRankedScaleFactor,
+  runRankedSimulation,
+} from '../src/engine/rankedMode.ts';
 import { createPRNG } from '../src/engine/prng.ts';
 import {
   computePAProbabilities,
@@ -925,5 +931,182 @@ describe('1.6 MLB Pro Baseball Game Rules Suite (TC-GAME-01 ~ 06)', () => {
     const sum = probs.pHRGivenHit + probs.p3BGivenHit + probs.p2BGivenHit + probs.p1BGivenHit;
     expect(Number.isFinite(sum)).toBe(true);
     expect(sum).toBeCloseTo(1.0, 8);
+  });
+});
+
+describe('1.7 Ranked 100-Team Ladder Mode Suite (TC-RANK-01 ~ 06)', () => {
+  it('TC-RANK-01: Generates 99 opponents with hiddenElo in [1200, 1900] around N(1500, 130)', () => {
+    const opponents = generateRankedOpponents(2026, DEFAULT_RANKED_CONFIG);
+    expect(opponents.length).toBe(99);
+
+    let sum = 0;
+    for (const opp of opponents) {
+      expect(opp.hiddenElo).toBeGreaterThanOrEqual(1200);
+      expect(opp.hiddenElo).toBeLessThanOrEqual(1900);
+      expect(opp.lineup.length).toBe(9);
+      sum += opp.hiddenElo;
+    }
+
+    const mean = sum / opponents.length;
+    const variance =
+      opponents.reduce((acc, o) => acc + (o.hiddenElo - mean) * (o.hiddenElo - mean), 0) /
+      (opponents.length - 1);
+    const stdDev = Math.sqrt(variance);
+
+    expect(mean).toBeGreaterThanOrEqual(1455);
+    expect(mean).toBeLessThanOrEqual(1545);
+    expect(stdDev).toBeGreaterThanOrEqual(95);
+    expect(stdDev).toBeLessThanOrEqual(165);
+  });
+
+  const rankedBase20 = runRankedSimulation({
+    userLineup: createBaselineLineup(),
+    seasons: 20,
+    seed: 2026,
+  });
+
+  it('TC-RANK-02: All 100 teams start at 1500 display Elo, play 1000 games/season, and display Elo converges to hidden Elo (r >= 0.97, MAE <= 25)', () => {
+    const ranked = rankedBase20.rankedSummary!;
+    expect(ranked).toBeDefined();
+    expect(ranked.totalTeams).toBe(100);
+    expect(ranked.standings.length).toBe(100);
+    expect(ranked.userTeam.hiddenElo).toBeNull();
+    expect(rankedBase20.userEloTrajectory[0].game).toBe(0);
+    expect(rankedBase20.userEloTrajectory[0].meanElo).toBe(INITIAL_ELO);
+    expect(rankedBase20.userEloTrajectory[rankedBase20.userEloTrajectory.length - 1].game).toBe(1000);
+
+    let totalAvgW = 0;
+    let totalAvgL = 0;
+    let sumDisplayElo = 0;
+    const npcs = ranked.standings.filter((t) => !t.isUserTeam);
+    expect(npcs.length).toBe(99);
+
+    for (const t of ranked.standings) {
+      expect(t.avgG).toBeCloseTo(1000, 6);
+      totalAvgW += t.avgW;
+      totalAvgL += t.avgL;
+      sumDisplayElo += t.avgElo;
+    }
+
+    expect(totalAvgW).toBeCloseTo(50000, 4);
+    expect(totalAvgL).toBeCloseTo(50000, 4);
+    expect(sumDisplayElo / 100).toBeCloseTo(INITIAL_ELO, 1);
+
+    const meanX = npcs.reduce((acc, t) => acc + (t.hiddenElo ?? 0), 0) / npcs.length;
+    const meanY = npcs.reduce((acc, t) => acc + t.avgElo, 0) / npcs.length;
+    let num = 0;
+    let dx2 = 0;
+    let dy2 = 0;
+    let mae = 0;
+    for (const t of npcs) {
+      const x = t.hiddenElo ?? 1500;
+      const y = t.avgElo;
+      num += (x - meanX) * (y - meanY);
+      dx2 += (x - meanX) * (x - meanX);
+      dy2 += (y - meanY) * (y - meanY);
+      mae += Math.abs(y - x);
+    }
+    const corr = num / Math.sqrt(dx2 * dy2);
+    mae /= npcs.length;
+
+    expect(corr).toBeGreaterThanOrEqual(0.97);
+    expect(mae).toBeLessThanOrEqual(25);
+    expect(getRankedScaleFactor('raw1000', 1000)).toBe(1);
+    expect(getRankedScaleFactor('per162', 1000)).toBeCloseTo(0.162, 6);
+  });
+
+  it('TC-RANK-03: Standings sort strictly by display Elo descending with complete 1..100 Elo and Record ranks', () => {
+    const standings = rankedBase20.rankedSummary!.standings;
+    const eloRanks = new Set<number>();
+    const recordRanks = new Set<number>();
+
+    for (let i = 0; i < standings.length; i++) {
+      expect(standings[i].eloRank).toBe(i + 1);
+      eloRanks.add(standings[i].eloRank);
+      recordRanks.add(standings[i].recordRank);
+      if (i > 0) {
+        expect(standings[i - 1].avgElo).toBeGreaterThanOrEqual(standings[i].avgElo);
+      }
+    }
+
+    expect(eloRanks.size).toBe(100);
+    expect(recordRanks.size).toBe(100);
+  });
+
+  it('TC-RANK-04: Stronger user lineups monotonically improve display Elo, Win%, and Elo rank', () => {
+    const modernRes = runRankedSimulation({
+      userLineup: createModernBaseballLineup(),
+      seasons: 20,
+      seed: 2026,
+    });
+
+    const strongLineup = createBaselineLineup().map((b) => ({
+      ...b,
+      attributes: { contact: 70, power: 70, speed: 70, eye: 70 },
+    }));
+    const strongRes = runRankedSimulation({
+      userLineup: strongLineup,
+      seasons: 20,
+      seed: 2026,
+    });
+
+    const uBase = rankedBase20.rankedSummary!.userTeam;
+    const uModern = modernRes.rankedSummary!.userTeam;
+    const uStrong = strongRes.rankedSummary!.userTeam;
+
+    expect(uModern.avgElo).toBeGreaterThan(uBase.avgElo + 30);
+    expect(uModern.avgWinPct).toBeGreaterThan(uBase.avgWinPct + 0.05);
+    expect(uModern.avgEloRank).toBeLessThan(uBase.avgEloRank - 10);
+
+    expect(uStrong.avgElo).toBeGreaterThan(uModern.avgElo + 100);
+    expect(uStrong.avgWinPct).toBeGreaterThan(uModern.avgWinPct + 0.15);
+    expect(uStrong.avgEloRank).toBeLessThan(uModern.avgEloRank - 15);
+  });
+
+  it('TC-RANK-05: Same PRNG seed reproduces 100% identically and preserves exact 99 opponents across A/B lineups', () => {
+    const runA = runRankedSimulation({
+      userLineup: createBaselineLineup(),
+      seasons: 3,
+      seed: 9988,
+    });
+    const runB = runRankedSimulation({
+      userLineup: createBaselineLineup(),
+      seasons: 3,
+      seed: 9988,
+    });
+    const runModern = runRankedSimulation({
+      userLineup: createModernBaseballLineup(),
+      seasons: 3,
+      seed: 9988,
+    });
+
+    expect(runA.rankedSummary!.userTeam).toEqual(runB.rankedSummary!.userTeam);
+    expect(runA.userBatters).toEqual(runB.userBatters);
+
+    const oppMapA = new Map(
+      runA.rankedSummary!.standings
+        .filter((t) => !t.isUserTeam)
+        .map((t) => [t.teamId, t.hiddenElo])
+    );
+    const oppMapModern = new Map(
+      runModern.rankedSummary!.standings
+        .filter((t) => !t.isUserTeam)
+        .map((t) => [t.teamId, t.hiddenElo])
+    );
+    expect(oppMapA.size).toBe(99);
+    expect(oppMapModern).toEqual(oppMapA);
+  });
+
+  it('TC-RANK-06: Compatible with mlbProGame rules (12-inning cap and zero ties)', () => {
+    const proRes = runRankedSimulation({
+      userLineup: createModernBaseballLineup(),
+      seasons: 3,
+      seed: 7777,
+      gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+    });
+
+    expect(proRes.gameRules.mode).toBe('mlbProGame');
+    expect(proRes.ruleImpact.maxInningsObserved).toBeLessThanOrEqual(12);
+    expect(proRes.rankedSummary!.userTeam.avgG).toBeCloseTo(1000, 6);
   });
 });

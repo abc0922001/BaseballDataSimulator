@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, BarChart2, GitCompare, Layers, Moon, Sun } from 'lucide-react';
+import { Activity, BarChart2, GitCompare, Layers, Moon, Sun, Trophy } from 'lucide-react';
 import {
   calculateLineupTotalCost,
   createBaselineLineup,
@@ -11,12 +11,19 @@ import {
   formatGameRulesShortLabel,
 } from './engine/gameRules.ts';
 import { runMonteCarloSimulation } from './engine/monteCarloRunner.ts';
+import {
+  DEFAULT_RANKED_CONFIG,
+  DEFAULT_RANKED_SEASONS,
+  runRankedSimulation,
+} from './engine/rankedMode.ts';
 import type {
   BatterConfig,
+  CompetitionMode,
   ExperimentMode,
   ExperimentSnapshot,
   GameRulesConfig,
   MonteCarloResult,
+  RankedStatScale,
   SimulationWorkerRequest,
   SimulationWorkerResponse,
 } from './engine/types.ts';
@@ -24,6 +31,7 @@ import { LineupEditor } from './components/LineupEditor.tsx';
 import { GameRulesPanel } from './components/GameRulesPanel.tsx';
 import { SimulationControls } from './components/SimulationControls.tsx';
 import { StandingsView } from './components/StandingsView.tsx';
+import { RankedStandingsView } from './components/RankedStandingsView.tsx';
 import { LeaderboardView } from './components/LeaderboardView.tsx';
 import { SnapshotCompare } from './components/SnapshotCompare.tsx';
 
@@ -53,13 +61,16 @@ export const App: React.FC = () => {
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(() => readSystemTheme());
   const theme: 'light' | 'dark' = themeOverride ?? systemTheme;
 
+  const [competitionMode, setCompetitionMode] = useState<CompetitionMode>('mlb30');
+  const [rankedStatScale, setRankedStatScale] = useState<RankedStatScale>('raw1000');
+
   const [lineup, setLineup] = useState<BatterConfig[]>(() => createBaselineLineup());
   const [mode, setMode] = useState<ExperimentMode>('free');
   const [lockSinglePlayer200, setLockSinglePlayer200] = useState<boolean>(false);
   const [gameRules, setGameRules] = useState<GameRulesConfig>(() =>
     cloneGameRules(DEFAULT_STANDARD_RULES)
   );
-  const [seasons, setSeasons] = useState<number>(30);
+  const [mlbSeasons, setMlbSeasons] = useState<number>(30);
   const [seed, setSeed] = useState<number>(2026);
   const [useRandomSeed, setUseRandomSeed] = useState<boolean>(false);
 
@@ -68,9 +79,14 @@ export const App: React.FC = () => {
     completed: 0,
     total: 30,
   });
-  const [result, setResult] = useState<MonteCarloResult | null>(null);
+  const [mlbResult, setMlbResult] = useState<MonteCarloResult | null>(null);
+  const [rankedResult, setRankedResult] = useState<MonteCarloResult | null>(null);
   const [snapshots, setSnapshots] = useState<ExperimentSnapshot[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>('standings');
+
+  const effectiveSeasons =
+    competitionMode === 'ranked100' ? DEFAULT_RANKED_SEASONS : mlbSeasons;
+  const result = competitionMode === 'ranked100' ? rankedResult : mlbResult;
 
   const workerRef = useRef<Worker | null>(null);
   const tabRefs = useRef<Record<ActiveTab, HTMLButtonElement | null>>({
@@ -178,6 +194,7 @@ export const App: React.FC = () => {
   const canRunSimulation = mode === 'free' || budgetValidation.isValid;
 
   const executeSimulation = (
+    targetCompMode: CompetitionMode,
     targetLineup: BatterConfig[],
     targetSeasons: number,
     targetSeed: number,
@@ -204,7 +221,11 @@ export const App: React.FC = () => {
             total: msg.totalSeasons,
           });
         } else if (msg.type === 'COMPLETE') {
-          setResult(msg.result);
+          if (targetCompMode === 'ranked100') {
+            setRankedResult(msg.result);
+          } else {
+            setMlbResult(msg.result);
+          }
           setIsRunning(false);
           worker.terminate();
           workerRef.current = null;
@@ -218,6 +239,9 @@ export const App: React.FC = () => {
 
       const req: SimulationWorkerRequest = {
         type: 'RUN_SIMULATION',
+        competitionMode: targetCompMode,
+        rankedConfig:
+          targetCompMode === 'ranked100' ? DEFAULT_RANKED_CONFIG : undefined,
         userLineup: targetLineup,
         userTeamId: 'AL-E-1',
         seasons: targetSeasons,
@@ -226,13 +250,26 @@ export const App: React.FC = () => {
       };
       worker.postMessage(req);
     } else {
-      const res = runMonteCarloSimulation({
-        userLineup: targetLineup,
-        seasons: targetSeasons,
-        seed: targetSeed,
-        gameRules: targetRules,
-      });
-      setResult(res);
+      const res =
+        targetCompMode === 'ranked100'
+          ? runRankedSimulation({
+              userLineup: targetLineup,
+              seasons: targetSeasons,
+              seed: targetSeed,
+              gameRules: targetRules,
+              rankedConfig: DEFAULT_RANKED_CONFIG,
+            })
+          : runMonteCarloSimulation({
+              userLineup: targetLineup,
+              seasons: targetSeasons,
+              seed: targetSeed,
+              gameRules: targetRules,
+            });
+      if (targetCompMode === 'ranked100') {
+        setRankedResult(res);
+      } else {
+        setMlbResult(res);
+      }
       setIsRunning(false);
     }
   };
@@ -244,13 +281,15 @@ export const App: React.FC = () => {
       seasons: 10,
       seed: 2026,
     });
-    setResult(res);
+    setMlbResult(res);
     setSnapshots([
       {
         id: 'snap-baseline-init',
         name: '基準全 50 對照組 (10季)',
         createdAt: new Date().toISOString(),
         mode: 'free',
+        competitionMode: 'mlb30',
+        gamesPerSeason: 162,
         lockSinglePlayer200: false,
         seed: 2026,
         seasons: 10,
@@ -279,20 +318,24 @@ export const App: React.FC = () => {
     if (useRandomSeed) {
       setSeed(effectiveSeed);
     }
-    executeSimulation(lineup, seasons, effectiveSeed, gameRules);
+    executeSimulation(competitionMode, lineup, effectiveSeasons, effectiveSeed, gameRules);
   };
 
   const handleSaveSnapshot = (customName: string) => {
     if (!result) return;
+    const snapCompMode = result.competitionMode ?? competitionMode;
     const ruleTag = result.gameRules.mode === 'mlbProGame' ? ' · 遊戲規則' : '';
+    const compTag = snapCompMode === 'ranked100' ? ' · 100隊排名賽' : '';
     const defaultName =
       customName ||
-      `實驗 #${snapshots.length + 1} (${mode === 'budget' ? '1800點' : '自由'}${ruleTag} · ${result.seasons}季)`;
+      `實驗 #${snapshots.length + 1} (${mode === 'budget' ? '1800點' : '自由'}${compTag}${ruleTag} · ${result.seasons}季)`;
     const newSnap: ExperimentSnapshot = {
       id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: defaultName,
       createdAt: new Date().toISOString(),
       mode,
+      competitionMode: snapCompMode,
+      gamesPerSeason: result.gamesPerSeason ?? (snapCompMode === 'ranked100' ? 1000 : 162),
       lockSinglePlayer200,
       seed: result.seed,
       seasons: result.seasons,
@@ -309,10 +352,17 @@ export const App: React.FC = () => {
   };
 
   const handleRestoreSnapshot = (snap: ExperimentSnapshot) => {
+    const snapCompMode = snap.competitionMode ?? snap.result.competitionMode ?? 'mlb30';
+    setCompetitionMode(snapCompMode);
     setMode(snap.mode);
     setLockSinglePlayer200(snap.lockSinglePlayer200);
     setSeed(snap.seed);
-    setSeasons(snap.seasons);
+    if (snapCompMode === 'mlb30') {
+      setMlbSeasons(snap.seasons);
+      setMlbResult(snap.result);
+    } else {
+      setRankedResult(snap.result);
+    }
     setGameRules(cloneGameRules(snap.gameRules ?? DEFAULT_STANDARD_RULES));
     setLineup(
       snap.userLineup.map((b) => ({
@@ -320,7 +370,6 @@ export const App: React.FC = () => {
         attributes: { ...b.attributes },
       }))
     );
-    setResult(snap.result);
   };
 
   const handleDeleteSnapshot = (id: string) => {
@@ -351,7 +400,9 @@ export const App: React.FC = () => {
 
           <div className="flex items-center gap-2.5 text-xs font-mono">
             <span className="px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
-              30 隊 × 162 場 (DH 制)
+              {competitionMode === 'ranked100'
+                ? '100 隊排名賽 × 1,000 場 × 100 季'
+                : '30 隊 × 162 場 (DH 制)'}
             </span>
             <span className="px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 hidden sm:inline">
               基準收斂: .250 / .320 / .400 · 4.5 R/G
@@ -388,11 +439,60 @@ export const App: React.FC = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl w-full mx-auto px-4 py-5 space-y-5 flex-1">
+        {/* Competition Mode Switcher */}
+        <section
+          aria-label="賽制模式切換"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-xs dark:shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-3 transition-colors"
+        >
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-amber-500 dark:text-amber-400" aria-hidden="true" />
+              賽制與模擬模式 (Competition Mode)
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              可於「30 隊 MLB 聯盟賽」與「100 隊排名賽（99 支隱藏 Elo 1200–1900 對手，開季全隊 1500 起跑）」間切換
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isRunning}
+              aria-pressed={competitionMode === 'mlb30'}
+              onClick={() => setCompetitionMode('mlb30')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                competitionMode === 'mlb30'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+              30 隊 MLB 聯盟賽 (162 場)
+            </button>
+
+            <button
+              type="button"
+              disabled={isRunning}
+              aria-pressed={competitionMode === 'ranked100'}
+              onClick={() => setCompetitionMode('ranked100')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                competitionMode === 'ranked100'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
+              100 隊排名賽模式 (1,000 場 × 100 季)
+            </button>
+          </div>
+        </section>
+
         {/* Section 1: Lineup Editor & Point Pool */}
         <LineupEditor
           lineup={lineup}
           mode={mode}
           lockSinglePlayer200={lockSinglePlayer200}
+          competitionMode={competitionMode}
           onChangeLineup={setLineup}
           onChangeMode={setMode}
           onChangeLock200={setLockSinglePlayer200}
@@ -407,7 +507,9 @@ export const App: React.FC = () => {
 
         {/* Section 2: Simulation & Snapshot Controls */}
         <SimulationControls
-          seasons={seasons}
+          competitionMode={competitionMode}
+          rankedGamesPerSeason={DEFAULT_RANKED_CONFIG.gamesPerSeason}
+          seasons={effectiveSeasons}
           seed={seed}
           useRandomSeed={useRandomSeed}
           isRunning={isRunning}
@@ -415,7 +517,7 @@ export const App: React.FC = () => {
           lastElapsedMs={result ? result.elapsedMs : null}
           canRunSimulation={canRunSimulation}
           hasResult={result !== null}
-          onChangeSeasons={setSeasons}
+          onChangeSeasons={setMlbSeasons}
           onChangeSeed={setSeed}
           onToggleRandomSeed={setUseRandomSeed}
           onRunSimulation={handleRunClick}
@@ -446,7 +548,9 @@ export const App: React.FC = () => {
             }`}
           >
             <Activity className="w-4 h-4" aria-hidden="true" />
-            分區戰績與晉級率儀表板 (Standings & Playoff Odds)
+            {competitionMode === 'ranked100'
+              ? '100 隊排名賽總榜與我的成績 (Ranked Standings)'
+              : '分區戰績與晉級率儀表板 (Standings & Playoff Odds)'}
           </button>
 
           <button
@@ -503,7 +607,35 @@ export const App: React.FC = () => {
               ? ({ hidden: 'until-found' } as unknown as React.HTMLAttributes<HTMLDivElement>)
               : {})}
           >
-            {result && <StandingsView result={result} />}
+            {competitionMode === 'ranked100' ? (
+              result && result.rankedSummary ? (
+                <RankedStandingsView
+                  result={result}
+                  statScale={rankedStatScale}
+                  onChangeStatScale={setRankedStatScale}
+                />
+              ) : (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center shadow-xs dark:shadow-lg space-y-3">
+                  <Trophy className="w-10 h-10 text-indigo-500 mx-auto" aria-hidden="true" />
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    尚未執行 100 隊排名賽模擬
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
+                    將準備 99 支隱藏 Elo 呈常態分佈於 1200–1900（μ=1500, σ=130）的對手與您的主角隊（無隱藏 Elo），全聯盟開季顯示 Elo 統一為 1500，進行 100 季 × 每季 1,000 場隨機配對對戰，並可切換換算 162 場 MLB 單季成績。
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!canRunSimulation || isRunning}
+                    onClick={handleRunClick}
+                    className="px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer shadow-sm"
+                  >
+                    立即啟動 100 季排名賽模擬
+                  </button>
+                </div>
+              )
+            ) : (
+              result && <StandingsView result={result} />
+            )}
           </div>
 
           <div
@@ -517,7 +649,13 @@ export const App: React.FC = () => {
               ? ({ hidden: 'until-found' } as unknown as React.HTMLAttributes<HTMLDivElement>)
               : {})}
           >
-            {result && <LeaderboardView result={result} />}
+            {result && (
+              <LeaderboardView
+                result={result}
+                statScale={rankedStatScale}
+                onChangeStatScale={setRankedStatScale}
+              />
+            )}
           </div>
 
           <div
@@ -533,6 +671,7 @@ export const App: React.FC = () => {
           >
             <SnapshotCompare
               snapshots={snapshots}
+              statScale={rankedStatScale}
               onRestoreSnapshot={handleRestoreSnapshot}
               onDeleteSnapshot={handleDeleteSnapshot}
             />

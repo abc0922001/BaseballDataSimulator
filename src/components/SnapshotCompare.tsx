@@ -1,17 +1,20 @@
 import React, { useId, useState } from 'react';
 import { GitCompare, Trash2, Upload } from 'lucide-react';
 import { formatGameRulesShortLabel } from '../engine/gameRules.ts';
-import type { ExperimentSnapshot } from '../engine/types.ts';
+import { getRankedScaleFactor } from '../engine/rankedMode.ts';
+import type { ExperimentSnapshot, RankedStatScale } from '../engine/types.ts';
 import { EloChart } from './EloChart.tsx';
 
 interface SnapshotCompareProps {
   snapshots: ExperimentSnapshot[];
+  statScale?: RankedStatScale;
   onRestoreSnapshot: (snapshot: ExperimentSnapshot) => void;
   onDeleteSnapshot: (id: string) => void;
 }
 
 export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
   snapshots,
+  statScale = 'raw1000',
   onRestoreSnapshot,
   onDeleteSnapshot,
 }) => {
@@ -42,6 +45,14 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
 
   const uA = snapA.result.userTeamSummary;
   const uB = snapB.result.userTeamSummary;
+  const compModeA = snapA.competitionMode ?? snapA.result.competitionMode ?? 'mlb30';
+  const compModeB = snapB.competitionMode ?? snapB.result.competitionMode ?? 'mlb30';
+  const bothRanked = compModeA === 'ranked100' && compModeB === 'ranked100';
+  const rankedA = snapA.result.rankedSummary?.userTeam;
+  const rankedB = snapB.result.rankedSummary?.userTeam;
+  const sameTrajectorySpan =
+    (snapA.result.userEloTrajectory[snapA.result.userEloTrajectory.length - 1]?.game ?? 0) ===
+    (snapB.result.userEloTrajectory[snapB.result.userEloTrajectory.length - 1]?.game ?? 0);
 
   const formatDelta = (val: number, decimals = 2, suffix = '') => {
     const sign = val > 0 ? '+' : '';
@@ -93,10 +104,20 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
             {snapshots.map((s) => {
               const u = s.result.userTeamSummary;
+              const sCompMode = s.competitionMode ?? s.result.competitionMode ?? 'mlb30';
+              const isRankedSnap = sCompMode === 'ranked100';
+              const sGames = s.gamesPerSeason ?? s.result.gamesPerSeason ?? (isRankedSnap ? 1000 : 162);
+              const sScale = isRankedSnap ? getRankedScaleFactor(statScale, sGames) : 1;
+              const sRankedRank = s.result.rankedSummary?.userTeam.eloRank;
               return (
                 <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                   <th scope="row" className="py-2 px-2 font-sans text-left font-semibold text-slate-900 dark:text-white">
-                    {s.name}
+                    <div>{s.name}</div>
+                    <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                      {isRankedSnap
+                        ? `100隊排名賽 · Elo #${sRankedRank ?? '-'} / 100`
+                        : '30隊 MLB 聯盟賽'}
+                    </div>
                   </th>
                   <td className="py-2 px-2 font-sans text-slate-600 dark:text-slate-300">
                     <div>
@@ -116,7 +137,12 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
                     {s.seasons}季 (#{s.seed})
                   </td>
                   <td className="py-2 px-2 text-right font-bold text-slate-900 dark:text-white">
-                    {u.avgW.toFixed(2)}W
+                    {(u.avgW * sScale).toFixed(1)}W
+                    {isRankedSnap && (
+                      <div className="text-[10px] font-normal text-slate-400">
+                        {statScale === 'per162' ? '換算162場' : `${sGames}場`}
+                      </div>
+                    )}
                   </td>
                   <td className="py-2 px-2 text-right text-blue-600 dark:text-blue-400">
                     {u.avgWinPct.toFixed(4)}
@@ -269,8 +295,33 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
                 {formatDelta(uB.avgElo - uA.avgElo, 1)}
               </strong>
             </div>
+            {bothRanked && rankedA && rankedB && (
+              <div>
+                名次差 ΔRank：
+                <strong
+                  className={
+                    rankedA.eloRank - rankedB.eloRank >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400 ml-1'
+                      : 'text-rose-600 dark:text-rose-400 ml-1'
+                  }
+                >
+                  {rankedA.eloRank - rankedB.eloRank >= 0 ? '前進 +' : '退步 '}
+                  {rankedA.eloRank - rankedB.eloRank} 名 (#{rankedA.eloRank} → #{rankedB.eloRank})
+                </strong>
+              </div>
+            )}
           </div>
         </div>
+
+        {/* Cross Competition Mode Notice */}
+        {compModeA !== compModeB && (
+          <div className="text-[11px] px-3 py-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 text-indigo-800 dark:text-indigo-300 flex flex-wrap items-center gap-2">
+            <span className="font-bold">跨賽制對照：</span>
+            <span>A 組為「{compModeA === 'ranked100' ? '100 隊排名賽' : '30 隊 MLB 聯盟賽'}」</span>
+            <span>vs.</span>
+            <span>B 組為「{compModeB === 'ranked100' ? '100 隊排名賽' : '30 隊 MLB 聯盟賽'}」（因單季場數不同，Elo 軌跡疊圖暫隱藏）</span>
+          </div>
+        )}
 
         {/* Ruleset Diff Notice when A and B use different rules */}
         {formatGameRulesShortLabel(snapA.gameRules ?? snapA.result.gameRules) !==
@@ -283,8 +334,8 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
           </div>
         )}
 
-        {/* A vs B 162-Game Elo Trajectory Comparison */}
-        {snapA.result.userEloTrajectory && snapB.result.userEloTrajectory && (
+        {/* A vs B Elo Trajectory Comparison */}
+        {sameTrajectorySpan && snapA.result.userEloTrajectory && snapB.result.userEloTrajectory && (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
             <EloChart
               primaryTrajectory={snapB.result.userEloTrajectory}

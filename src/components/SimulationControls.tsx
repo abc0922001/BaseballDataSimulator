@@ -8,7 +8,11 @@ import {
   Timer,
 } from 'lucide-react';
 
+import type { CompetitionMode } from '../engine/types.ts';
+
 interface SimulationControlsProps {
+  competitionMode: CompetitionMode;
+  rankedGamesPerSeason?: number;
   seasons: number;
   seed: number;
   useRandomSeed: boolean;
@@ -27,6 +31,8 @@ interface SimulationControlsProps {
 const SEASON_OPTIONS = [1, 10, 30, 50, 100] as const;
 
 export const SimulationControls: React.FC<SimulationControlsProps> = ({
+  competitionMode,
+  rankedGamesPerSeason = 1000,
   seasons,
   seed,
   useRandomSeed,
@@ -74,26 +80,34 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           {/* Seasons selector */}
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">模擬規模：</span>
-            <div className="flex rounded-lg bg-slate-100 dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800">
-              {SEASON_OPTIONS.map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  disabled={isRunning}
-                  onClick={() => onChangeSeasons(opt)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold transition cursor-pointer ${
-                    seasons === opt
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {opt} 季
-                </button>
-              ))}
-            </div>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:inline">
-              ({(seasons * 2430).toLocaleString()} 場)
-            </span>
+            {competitionMode === 'ranked100' ? (
+              <span className="px-3 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-300">
+                固定 {seasons} 季 × 主角隊 {rankedGamesPerSeason.toLocaleString()} 場/季 (100 隊隨機抽對手)
+              </span>
+            ) : (
+              <>
+                <div className="flex rounded-lg bg-slate-100 dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800">
+                  {SEASON_OPTIONS.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() => onChangeSeasons(opt)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold transition cursor-pointer ${
+                        seasons === opt
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {opt} 季
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:inline">
+                  ({(seasons * 2430).toLocaleString()} 場)
+                </span>
+              </>
+            )}
           </div>
 
           {/* Seed configuration */}
@@ -144,7 +158,9 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
             ) : (
               <>
                 <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                啟動 {seasons} 季蒙地卡羅模擬
+                {competitionMode === 'ranked100'
+                  ? `啟動 ${seasons} 季排名賽模擬`
+                  : `啟動 ${seasons} 季蒙地卡羅模擬`}
               </>
             )}
           </button>
@@ -189,7 +205,11 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           <div className="flex justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400 mb-1">
             <span>
               正在平行模擬第 {progress.completed} / {progress.total} 季 (
-              {(progress.completed * 2430).toLocaleString()} 場已完成)
+              {(
+                progress.completed *
+                (competitionMode === 'ranked100' ? rankedGamesPerSeason : 2430)
+              ).toLocaleString()}{' '}
+              {competitionMode === 'ranked100' ? '場主角隊比賽已完成' : '場已完成'})
             </span>
             <span>{pct}%</span>
           </div>
