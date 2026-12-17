@@ -1055,12 +1055,27 @@ describe('1.7 Ranked 100-Team Ladder Mode Suite (TC-RANK-01 ~ 06)', () => {
     const uStrong = strongRes.rankedSummary!.userTeam;
 
     expect(uModern.avgElo).toBeGreaterThan(uBase.avgElo + 30);
-    expect(uModern.avgWinPct).toBeGreaterThan(uBase.avgWinPct + 0.05);
+    expect(uModern.avgWinPct).toBeGreaterThan(uBase.avgWinPct);
+    expect(uModern.avgWinPct).toBeGreaterThanOrEqual(0.495);
+    expect(uModern.avgWinPct).toBeLessThanOrEqual(0.545);
     expect(uModern.avgEloRank).toBeLessThan(uBase.avgEloRank - 10);
 
     expect(uStrong.avgElo).toBeGreaterThan(uModern.avgElo + 100);
-    expect(uStrong.avgWinPct).toBeGreaterThan(uModern.avgWinPct + 0.15);
+    expect(uStrong.avgWinPct).toBeGreaterThan(uModern.avgWinPct);
     expect(uStrong.avgEloRank).toBeLessThan(uModern.avgEloRank - 15);
+  });
+
+  it('TC-RANK-07: Elo-based ladder matchmaking drives mid-tier teams Win% toward .500', () => {
+    const standings = rankedBase20.rankedSummary!.standings;
+    const mid80 = standings.slice(10, 90);
+    for (const t of mid80) {
+      expect(t.avgWinPct).toBeGreaterThanOrEqual(0.44);
+      expect(t.avgWinPct).toBeLessThanOrEqual(0.56);
+    }
+
+    const uBase = rankedBase20.rankedSummary!.userTeam;
+    expect(uBase.avgWinPct).toBeGreaterThanOrEqual(0.48);
+    expect(uBase.avgWinPct).toBeLessThanOrEqual(0.52);
   });
 
   it('TC-RANK-05: Same PRNG seed reproduces 100% identically and preserves exact 99 opponents across A/B lineups', () => {

@@ -412,7 +412,7 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
               100 隊排名賽完整排行榜（主排名：季末顯示 Elo · 副排名：勝敗戰績）
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              開季全聯盟顯示 Elo 統一為 1500；99 支對手具隱藏 Elo (1200–1900) 決定真實戰力，主角無隱藏 Elo
+              開季全聯盟顯示 Elo 統一為 1500，每輪依目前顯示 Elo 相近配對（±40 天梯制），穩態勝率趨近 .500，強弱主要體現於顯示 Elo 與名次
             </p>
           </div>
 

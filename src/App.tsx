@@ -450,7 +450,7 @@ export const App: React.FC = () => {
               賽制與模擬模式 (Competition Mode)
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              可於「30 隊 MLB 聯盟賽」與「100 隊排名賽（99 支隱藏 Elo 1200–1900 對手，開季全隊 1500 起跑）」間切換
+              可於「30 隊 MLB 聯盟賽」與「100 隊排名賽（99 支隱藏 Elo 1200–1900 對手，開季全隊 1500 依顯示 Elo 相近配對）」間切換
             </p>
           </div>
 
@@ -621,7 +621,7 @@ export const App: React.FC = () => {
                     尚未執行 100 隊排名賽模擬
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
-                    將準備 99 支隱藏 Elo 呈常態分佈於 1200–1900（μ=1500, σ=130）的對手與您的主角隊（無隱藏 Elo），全聯盟開季顯示 Elo 統一為 1500，進行 100 季 × 每季 1,000 場隨機配對對戰，並可切換換算 162 場 MLB 單季成績。
+                    將準備 99 支隱藏 Elo 呈常態分佈於 1200–1900（μ=1500, σ=130）的對手與您的主角隊（無隱藏 Elo），全聯盟開季顯示 Elo 統一為 1500，依目前顯示 Elo 相近配對（±40 天梯排位制）進行 100 季 × 每季 1,000 場對戰，並可切換換算 162 場 MLB 單季成績。
                   </p>
                   <button
                     type="button"

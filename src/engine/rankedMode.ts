@@ -44,6 +44,26 @@ export const DEFAULT_RANKED_CONFIG: RankedModeConfig = {
 
 export const DEFAULT_RANKED_SEASONS = 100;
 export const RANKED_TRAJECTORY_STEP = 5;
+export const RANKED_MATCHMAKING_WINDOW = 40;
+
+const SHELL_GAPS = [57, 23, 10, 4, 1] as const;
+
+function sortMatchOrderByKeyDesc(order: Int32Array, keys: Float64Array): void {
+  const n = order.length;
+  for (let g = 0; g < SHELL_GAPS.length; g++) {
+    const gap = SHELL_GAPS[g];
+    for (let i = gap; i < n; i++) {
+      const temp = order[i];
+      const tempKey = keys[temp];
+      let j = i;
+      while (j >= gap && keys[order[j - gap]] < tempKey) {
+        order[j] = order[j - gap];
+        j -= gap;
+      }
+      order[j] = temp;
+    }
+  }
+}
 
 const ROSTER_SEED_XOR = 0x9e3779b9;
 const NPC_POOL_SAMPLE_GAMES = 300;
@@ -513,10 +533,8 @@ export function runRankedSimulation(options: RankedSimulationOptions): MonteCarl
   let totalLeagueCooledPA = 0;
   let totalLeaguePAAll = 0;
 
-  const perm = new Int32Array(nTeams);
-  for (let i = 0; i < nTeams; i++) {
-    perm[i] = i;
-  }
+  const matchKeys = new Float64Array(nTeams);
+  const matchOrder = new Int32Array(nTeams);
 
   for (let s = 0; s < nSeasons; s++) {
     // Every season, ALL 100 teams initialize display Elo to INITIAL_ELO (1500)
@@ -536,17 +554,17 @@ export function runRankedSimulation(options: RankedSimulationOptions): MonteCarl
     trajMax[0] = Math.max(trajMax[0], INITIAL_ELO);
 
     for (let round = 0; round < cfg.gamesPerSeason; round++) {
-      // Fisher-Yates shuffle for random pairing of all 100 teams into 50 matches
-      for (let i = nTeams - 1; i > 0; i--) {
-        const j = Math.floor(simRng() * (i + 1));
-        const tmp = perm[i];
-        perm[i] = perm[j];
-        perm[j] = tmp;
+      // Elo-based ladder matchmaking (noisy Elo sort pairing within +/- RANKED_MATCHMAKING_WINDOW)
+      for (let i = 0; i < nTeams; i++) {
+        matchKeys[i] = elos[i] + (simRng() * 2 - 1) * RANKED_MATCHMAKING_WINDOW;
+        matchOrder[i] = i;
       }
+      sortMatchOrderByKeyDesc(matchOrder, matchKeys);
 
       for (let m = 0; m + 1 < nTeams; m += 2) {
-        const awayIdx = perm[m];
-        const homeIdx = perm[m + 1];
+        const flip = simRng() < 0.5;
+        const awayIdx = flip ? matchOrder[m] : matchOrder[m + 1];
+        const homeIdx = flip ? matchOrder[m + 1] : matchOrder[m];
         let awayRuns: number;
         let homeRuns: number;
 

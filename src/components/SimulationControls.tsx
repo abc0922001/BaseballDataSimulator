@@ -82,7 +82,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
             <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">模擬規模：</span>
             {competitionMode === 'ranked100' ? (
               <span className="px-3 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-300">
-                固定 {seasons} 季 × 主角隊 {rankedGamesPerSeason.toLocaleString()} 場/季 (100 隊隨機抽對手)
+                固定 {seasons} 季 × 主角隊 {rankedGamesPerSeason.toLocaleString()} 場/季 (Elo 相近天梯配對)
               </span>
             ) : (
               <>
