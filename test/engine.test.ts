@@ -135,13 +135,38 @@ describe('1.2 Attribute Monotonicity & Extreme Value Suite (TC-EXT-01 ~ 04)', ()
   const b = extResult.userBatters;
 
   it('TC-EXT-01: Eye 0 vs 50 vs 100 monotonicity and extreme bounds', () => {
+    const theoEye100 = estimateTheoreticalSlashLine({
+      contact: 50,
+      power: 50,
+      speed: 50,
+      eye: 100,
+    });
+    const theoEye0 = estimateTheoreticalSlashLine({
+      contact: 50,
+      power: 50,
+      speed: 50,
+      eye: 0,
+    });
+    expect(theoEye100.bbPct).toBeCloseTo(0.35, 6);
+    expect(theoEye100.kPct).toBeCloseTo(0.05, 6);
+    expect(theoEye0.bbPct).toBeCloseTo(0.025, 6);
+    expect(theoEye0.kPct).toBeCloseTo(0.45, 6);
+
     const eye0 = b[0];
     const eye50 = b[8];
     const eye100 = b[1];
 
-    expect(eye0.bbPct).toBeLessThan(0.025);
-    expect(eye100.bbPct).toBeGreaterThan(0.220);
-    expect(eye100.obp).toBeGreaterThan(0.420);
+    expect(eye0.bbPct).toBeGreaterThanOrEqual(0.018);
+    expect(eye0.bbPct).toBeLessThanOrEqual(0.032);
+    expect(eye0.kPct).toBeGreaterThanOrEqual(0.425);
+    expect(eye0.kPct).toBeLessThanOrEqual(0.475);
+    expect(eye100.bbPct).toBeGreaterThanOrEqual(0.330);
+    expect(eye100.bbPct).toBeLessThanOrEqual(0.370);
+    expect(eye100.kPct).toBeGreaterThanOrEqual(0.038);
+    expect(eye100.kPct).toBeLessThanOrEqual(0.062);
+    expect(eye100.obp).toBeGreaterThan(0.490);
+    expect(eye100.kPct).toBeLessThan(eye50.kPct);
+    expect(eye50.kPct).toBeLessThan(eye0.kPct);
     expect(eye0.obp).toBeLessThan(eye50.obp);
     expect(eye50.obp).toBeLessThan(eye100.obp);
     expect(eye0.war).toBeLessThan(eye50.war);

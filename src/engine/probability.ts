@@ -32,7 +32,7 @@ export function computePAProbabilities(attrs: PlayerAttributes): PAProbabilities
 
   // Stage 1: Walk check
   // P(BB) = (0.320 - 0.250) / (1 - 0.250) = 0.07 / 0.75 = 7/75 = 0.09333333333333334 at E=50
-  const pBB = lerp3(E, 0.015, 7 / 75, 0.250);
+  const pBB = lerp3(E, 0.025, 7 / 75, 0.350);
 
   // Stage 2: Contact & Hit check (given AB)
   const avgBase = lerp3(C, 0.120, 0.250, 0.400);
@@ -40,10 +40,15 @@ export function computePAProbabilities(attrs: PlayerAttributes): PAProbabilities
   const pHitGivenAB = clamp(avgBase + deltaAvgSpeed, 0.080, 0.450);
 
   // K vs Out (given AB Out)
+  // At C=50, S=50:
+  // - E=0   -> pBB=0.025 -> pKGivenABOut = 8/13 -> K% = 0.975 * 0.75 * (8/13) = 45.0%
+  // - E=50  -> pBB=7/75  -> pKGivenABOut = 0.295 -> K% = 20.06% (baseline invariant)
+  // - E=100 -> pBB=0.350 -> pKGivenABOut = 4/39 -> K% = 0.650 * 0.75 * (4/39) = 5.0%
+  const eyeKDelta = lerp3(E, 8 / 13 - 0.295, 0, 4 / 39 - 0.295);
   const pKGivenABOut = clamp(
-    lerp3(C, 0.550, 0.295, 0.080) - ((E - 50) / 50) * 0.030,
+    lerp3(C, 0.550, 0.295, 0.080) + eyeKDelta,
     0.030,
-    0.650
+    0.920
   );
 
   // Stage 3: Hit Type check (given Hit)
