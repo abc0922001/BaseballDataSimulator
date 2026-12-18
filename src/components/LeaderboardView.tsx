@@ -34,6 +34,7 @@ type SortKey =
   | 're24';
 
 type ScopeMode = 'user' | 'top50' | 'all270';
+type H2HScopeMode = 'both' | 'teamA' | 'teamB';
 
 const COLUMNS: readonly {
   key: SortKey;
@@ -71,10 +72,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onChangeStatScale,
 }) => {
   const isRanked = result.competitionMode === 'ranked100';
+  const isHeadToHead = result.competitionMode === 'headToHead';
   const gamesPerSeason = result.gamesPerSeason ?? 1000;
   const scaleFactor = isRanked ? getRankedScaleFactor(statScale, gamesPerSeason) : 1;
 
   const [scope, setScope] = useState<ScopeMode>('user');
+  const [h2hScope, setH2hScope] = useState<H2HScopeMode>('both');
   const effectiveScope: ScopeMode = isRanked ? 'user' : scope;
   const [sortKey, setSortKey] = useState<SortKey>('slot');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
@@ -114,8 +117,19 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   };
 
   const rows = useMemo(() => {
-    const baseList: BatterStats[] =
-      effectiveScope === 'user' ? [...result.userBatters] : [...result.allBatters];
+    let baseList: BatterStats[];
+    if (isHeadToHead) {
+      if (h2hScope === 'teamA') {
+        baseList = [...result.userBatters];
+      } else if (h2hScope === 'teamB') {
+        baseList = result.allBatters.filter((b) => !b.isUserTeam);
+      } else {
+        baseList = [...result.allBatters];
+      }
+    } else {
+      baseList =
+        effectiveScope === 'user' ? [...result.userBatters] : [...result.allBatters];
+    }
 
     baseList.sort((a, b) => {
       const valA = a[sortKey];
@@ -124,11 +138,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       return sortAsc ? valA - valB : valB - valA;
     });
 
-    if (effectiveScope === 'top50') {
+    if (!isHeadToHead && effectiveScope === 'top50') {
       return baseList.slice(0, 50);
     }
     return baseList;
-  }, [result, effectiveScope, sortKey, sortAsc]);
+  }, [result, isHeadToHead, h2hScope, effectiveScope, sortKey, sortAsc]);
 
   const formatStat = (b: BatterStats, key: SortKey): string => {
     switch (key) {
@@ -182,6 +196,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                       ? '換算 162 場 MLB 單季平均產量'
                       : `單季 ${gamesPerSeason.toLocaleString()} 場平均產量`
                   }）`
+                : isHeadToHead
+                ? `點擊任一欄位表頭即可切換升降冪排序（兩隊 1v1 單季 ${gamesPerSeason.toLocaleString()} 場平均產量）`
                 : '點擊任一欄位表頭即可切換升降冪排序（所有計數為單季 162 場平均產量）'}
             </p>
           </div>
@@ -217,6 +233,43 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </button>
             </div>
           )
+        ) : isHeadToHead ? (
+          <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-lg border border-slate-200 dark:border-slate-800">
+            <Filter className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 ml-1.5" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => setH2hScope('both')}
+              className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                h2hScope === 'both'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              兩隊全部 18 人
+            </button>
+            <button
+              type="button"
+              onClick={() => setH2hScope('teamA')}
+              className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                h2hScope === 'teamA'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              僅 A 隊 1～9 棒
+            </button>
+            <button
+              type="button"
+              onClick={() => setH2hScope('teamB')}
+              className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                h2hScope === 'teamB'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              僅 B 隊 1～9 棒
+            </button>
+          </div>
         ) : (
           <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-lg border border-slate-200 dark:border-slate-800">
             <Filter className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 ml-1.5" aria-hidden="true" />

@@ -1,3 +1,7 @@
+import {
+  createOpponentBaselineLineup,
+  runHeadToHeadSimulation,
+} from '../engine/headToHeadMode.ts';
 import { runMonteCarloSimulation } from '../engine/monteCarloRunner.ts';
 import { runRankedSimulation } from '../engine/rankedMode.ts';
 import type { SimulationWorkerRequest, SimulationWorkerResponse } from '../engine/types.ts';
@@ -24,6 +28,18 @@ self.onmessage = (event: MessageEvent<SimulationWorkerRequest>) => {
             seed: req.seed,
             gameRules: req.gameRules,
             rankedConfig: req.rankedConfig,
+            onProgress,
+          })
+        : req.competitionMode === 'headToHead'
+        ? runHeadToHeadSimulation({
+            teamALineup: req.userLineup,
+            teamBLineup: req.opponentLineup ?? createOpponentBaselineLineup(),
+            teamAName: req.teamAName,
+            teamBName: req.teamBName,
+            seasons: req.seasons,
+            gamesPerSeason: req.gamesPerSeason,
+            seed: req.seed,
+            gameRules: req.gameRules,
             onProgress,
           })
         : runMonteCarloSimulation({

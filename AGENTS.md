@@ -56,6 +56,7 @@ BaseballDataSimulator/
 │   │   ├── seasonSimulator.ts   # 單季 2,430 場結算、四階同戰績比序、OPS+/wRC+/WAR 結算
 │   │   ├── monteCarloRunner.ts  # 30 隊多季 (1~100 季) 蒙地卡羅執行器與統計聚合器
 │   │   ├── rankedMode.ts        # 100 隊排名賽引擎 (99 隱藏 Elo 對手、±40 天梯配對、1,000 場 × 100 季)
+│   │   ├── headToHeadMode.ts    # 兩隊 1v1 直接對戰引擎 (主客交替、零和 Elo 軌跡、BO7 奪冠機率)
 │   │   └── markdownExport.ts    # AI 分析專用一鍵 Markdown 成績與多快照彙整匯出引擎
 │   ├── utils/
 │   │   └── exportHelpers.ts     # 剪貼簿複製與 .md 檔案下載瀏覽器輔助工具
@@ -69,13 +70,14 @@ BaseballDataSimulator/
 │   │   ├── RankedDistributionChart.tsx # 99 支對手隱藏 Elo (1200-1900) 分佈直方圖與主角落點
 │   │   ├── StandingsView.tsx    # 30 隊模式主角隊英雄卡片、Elo 軌跡與雙聯盟六分區戰績
 │   │   ├── RankedStandingsView.tsx # 100 隊排名賽摘要、雙圖表、162 場換算切換與 100 隊總榜
+│   │   ├── HeadToHeadView.tsx   # 兩隊 1v1 直接對戰儀表板、零和雙線 Elo 圖與 1~9 棒正面對照表
 │   │   ├── LeaderboardView.tsx  # 打者基礎/進階 (OPS+, wRC+, WAR, WPA, RE24) 排序排行榜
 │   │   └── SnapshotCompare.tsx  # A/B 實驗快照並排對照表 (ΔWin%, ΔR/G, ΔElo, ΔRank 與疊圖)
 │   ├── App.tsx                  # 頂層賽制切換、狀態管理、深淺色主題與工作區切換
 │   ├── main.tsx                 # React 入口點
 │   └── index.css                # Tailwind CSS v4 樣式
 ├── test/
-│   └── engine.test.ts           # Vitest 單元測試與收斂檢核套件 (48 項完整測試)
+│   └── engine.test.ts           # Vitest 單元測試與收斂檢核套件 (54 項完整測試)
 ├── vite.config.ts               # Vite 設定 (含 base: './' 支援 GitHub Pages 子路徑)
 ├── tsconfig.json                # TypeScript 嚴格設定 (erasableSyntaxOnly)
 └── README.md                    # 專案說明與操作指南
@@ -144,7 +146,7 @@ BaseballDataSimulator/
 
 ## 5. 自動化測試驗證清單 (Test Suites & Pass Criteria)
 
-在提交任何程式碼修改前，必須確保 [`test/engine.test.ts`](test/engine.test.ts) 中的 **48 項測試**全數通過（`npm test -- --run`）：
+在提交任何程式碼修改前，必須確保 [`test/engine.test.ts`](test/engine.test.ts) 中的 **54 項測試**全數通過（`npm test -- --run`）：
 
 1. **基準收斂組 (`TC-BASE-01 ~ 06`, 6 項)**：
    - 全 50 模擬 30 季，全聯盟 $\text{AVG} \in [0.248, 0.252]$、$\text{OBP} \in [0.318, 0.322]$、$\text{SLG} \in [0.396, 0.404]$、$\text{OPS} \in [0.715, 0.725]$。
@@ -174,6 +176,8 @@ BaseballDataSimulator/
    - 99 對手截斷常態分佈邊界、`1500` 開季顯示 Elo 與 `hiddenElo` 收斂（$r \ge 0.97$, $\text{MAE} \le 25$）、主副雙排名完整性、強弱打線單調性、Seed 重現與 99 對手固定性、`mlbProGame` 相容性、`±40 Elo` 天梯配對下中段 80 隊勝率收斂於 `.500`（`[0.44, 0.56]`），以及 `[1650點] 排名賽奪冠最低點數` 配置於預設模式下實測奪得第 1 名。
 9. **Markdown 匯出引擎組 (`TC-EXPORT-01 ~ 05`, 5 項)**：
    - 空資料與單組報告結構完整性、跨賽制未儲存結果保留與快照參考去重、多組混合規則比較表與 `Δ vs #1` 差異表、`rankedStatScale`（`raw1000` / `per162`）換算與表格字元跳脫，以及未模擬草稿偵測與全榜單輸出選項。
+10. **兩隊 1v1 直接對戰組 (`TC-H2H-01 ~ 06`, 6 項)**：
+   - 全 50 鏡像對戰勝率 `.500` 收斂與嚴格零和 Elo（`avgEloA + avgEloB === 3000`）、強弱單調性與 A/B 互換鏡像對稱性、Seed 重現與 7/162/1000 場次正確性、18 名打者唯一識別碼與 BO7 機率精確度、`mlbProGame` 相容性，以及 Markdown 匯出雙隊打者表。
 
 ---
 

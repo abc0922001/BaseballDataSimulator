@@ -25,6 +25,7 @@ export interface MarkdownExportInput {
   currentLineup: readonly BatterConfig[];
   rankedResult: MonteCarloResult | null;
   mlbResult: MonteCarloResult | null;
+  headToHeadResult?: MonteCarloResult | null;
   snapshots: readonly ExperimentSnapshot[];
   exportedAt?: Date;
   includeFullStandings?: boolean;
@@ -44,6 +45,8 @@ export interface ExportSimulationEntry {
   seasons: number;
   totalBudgetUsed: number;
   userLineup: BatterConfig[];
+  opponentLineup?: BatterConfig[];
+  opponentTotalBudgetUsed?: number;
   gameRules: GameRulesConfig;
   result: MonteCarloResult;
 }
@@ -122,11 +125,35 @@ function buildUnsavedEntry(
   input: MarkdownExportInput
 ): ExportSimulationEntry {
   const compMode: CompetitionMode =
-    res.competitionMode ?? (res.rankedSummary ? 'ranked100' : 'mlb30');
-  const gamesPerSeason = res.gamesPerSeason ?? (compMode === 'ranked100' ? 1000 : 162);
+    res.competitionMode ??
+    (res.headToHeadSummary
+      ? 'headToHead'
+      : res.rankedSummary
+      ? 'ranked100'
+      : 'mlb30');
+  const gamesPerSeason =
+    res.gamesPerSeason ??
+    res.headToHeadSummary?.gamesPerSeason ??
+    (compMode === 'ranked100' ? 1000 : 162);
   const lineup = buildLineupFromResult(res);
   const totalBudgetUsed = calculateLineupTotalCost(lineup);
-  const compLabel = compMode === 'ranked100' ? '100隊排名賽' : '30隊MLB聯盟賽';
+  const oppLineup = res.headToHeadSummary
+    ? [...res.headToHeadSummary.teamBBatters]
+        .sort((a, b) => a.slot - b.slot)
+        .map((b) => ({
+          id: b.playerId,
+          name: b.playerName,
+          slot: b.slot,
+          attributes: { ...b.attributes },
+        }))
+    : undefined;
+  const oppBudgetUsed = oppLineup ? calculateLineupTotalCost(oppLineup) : undefined;
+  const compLabel =
+    compMode === 'ranked100'
+      ? '100隊排名賽'
+      : compMode === 'headToHead'
+      ? '兩隊1v1對戰'
+      : '30隊MLB聯盟賽';
   const rulesLabel = formatGameRulesShortLabel(res.gameRules);
 
   return {
@@ -142,6 +169,8 @@ function buildUnsavedEntry(
     seasons: res.seasons,
     totalBudgetUsed,
     userLineup: lineup,
+    opponentLineup: oppLineup,
+    opponentTotalBudgetUsed: oppBudgetUsed,
     gameRules: res.gameRules,
     result: res,
   };
@@ -152,35 +181,40 @@ function buildUnsavedEntry(
  * deduplicating by result object reference so active results already saved as snapshots are not repeated.
  */
 export function collectExportEntries(input: MarkdownExportInput): ExportSimulationEntry[] {
+  const h2hResult = input.headToHeadResult ?? null;
   const activeResult =
-    input.competitionMode === 'ranked100' ? input.rankedResult : input.mlbResult;
-  const otherResult =
-    input.competitionMode === 'ranked100' ? input.mlbResult : input.rankedResult;
+    input.competitionMode === 'ranked100'
+      ? input.rankedResult
+      : input.competitionMode === 'headToHead'
+      ? h2hResult
+      : input.mlbResult;
 
   const isSavedInSnapshots = (res: MonteCarloResult | null): boolean =>
     res !== null && input.snapshots.some((s) => s.result === res);
 
   const entries: ExportSimulationEntry[] = [];
+  const seenResults = new Set<MonteCarloResult>();
 
-  if (activeResult && !isSavedInSnapshots(activeResult)) {
-    entries.push(buildUnsavedEntry(activeResult, true, input));
-  }
-  if (
-    otherResult &&
-    otherResult !== activeResult &&
-    !isSavedInSnapshots(otherResult)
-  ) {
-    entries.push(buildUnsavedEntry(otherResult, false, input));
+  const candidates = [activeResult, input.rankedResult, input.mlbResult, h2hResult];
+  for (const cand of candidates) {
+    if (!cand || seenResults.has(cand) || isSavedInSnapshots(cand)) continue;
+    seenResults.add(cand);
+    entries.push(buildUnsavedEntry(cand, cand === activeResult, input));
   }
 
   for (const snap of input.snapshots) {
     const compMode: CompetitionMode =
       snap.competitionMode ??
       snap.result.competitionMode ??
-      (snap.result.rankedSummary ? 'ranked100' : 'mlb30');
+      (snap.result.headToHeadSummary
+        ? 'headToHead'
+        : snap.result.rankedSummary
+        ? 'ranked100'
+        : 'mlb30');
     const gamesPerSeason =
       snap.gamesPerSeason ??
       snap.result.gamesPerSeason ??
+      snap.result.headToHeadSummary?.gamesPerSeason ??
       (compMode === 'ranked100' ? 1000 : 162);
 
     entries.push({
@@ -200,6 +234,12 @@ export function collectExportEntries(input: MarkdownExportInput): ExportSimulati
         ...b,
         attributes: { ...b.attributes },
       })),
+      opponentLineup: snap.opponentLineup?.map((b) => ({
+        ...b,
+        attributes: { ...b.attributes },
+      })),
+      opponentTotalBudgetUsed:
+        snap.opponentTotalBudgetUsed ?? snap.result.headToHeadSummary?.teamB.totalBudgetUsed,
       gameRules: snap.gameRules ?? snap.result.gameRules ?? DEFAULT_STANDARD_RULES,
       result: snap.result,
     });
@@ -236,6 +276,10 @@ function formatEntryOutcomeCell(entry: ExportSimulationEntry): string {
   if (entry.competitionMode === 'ranked100' && entry.result.rankedSummary) {
     const ru = entry.result.rankedSummary.userTeam;
     return `Elo #${ru.eloRank}/100 · 奪冠 ${ru.rank1Pct.toFixed(1)}% · Top10 ${ru.top10Pct.toFixed(1)}%`;
+  }
+  if (entry.competitionMode === 'headToHead' && entry.result.headToHeadSummary) {
+    const h2h = entry.result.headToHeadSummary;
+    return `A勝出 ${h2h.teamA.seasonWinPct.toFixed(1)}% · BO7 ${h2h.teamA.bestOfSevenWinPct.toFixed(1)}%`;
   }
   const u = entry.result.userTeamSummary;
   return `封王 ${u.divisionTitlePct.toFixed(1)}% · 晉級 ${u.postseasonBerthPct.toFixed(1)}%`;
@@ -339,7 +383,9 @@ function formatRuleDetailsMarkdown(rules: GameRulesConfig): string[] {
 
 function formatBatterTableMarkdown(
   entry: ExportSimulationEntry,
-  rankedStatScale: RankedStatScale
+  rankedStatScale: RankedStatScale,
+  customHeading?: string,
+  customBatters?: readonly BatterStats[]
 ): string[] {
   const isRanked = entry.competitionMode === 'ranked100';
   const scaleFactor = isRanked
@@ -349,16 +395,19 @@ function formatBatterTableMarkdown(
     ? rankedStatScale === 'per162'
       ? `換算 162 場 MLB 單季尺度 (係數 ${scaleFactor.toFixed(3)})`
       : `${entry.gamesPerSeason.toLocaleString()} 場原始尺度 (係數 1.000)`
-    : '162 場單季平均產量';
+    : `${entry.gamesPerSeason.toLocaleString()} 場單季平均產量`;
 
+  const headingTitle = customHeading ?? '主角隊 1～9 棒配點與打者數據';
   const lines: string[] = [
-    `#### 主角隊 1～9 棒配點與打者數據（${scaleDesc}）`,
+    `#### ${headingTitle}（${scaleDesc}）`,
     '',
     '| 棒次 | 打者 | C | P | S | E | 成本 | PA | AVG | OBP | SLG | OPS | ISO | BABIP | HR | RBI | R | BB | K | BB% | K% | SB | CS | GIDP | OPS+ | wOBA | wRC+ | WAR | WPA | RE24 |',
     '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
   ];
 
-  const sortedBatters = [...entry.result.userBatters].sort((a, b) => a.slot - b.slot);
+  const sortedBatters = [...(customBatters ?? entry.result.userBatters)].sort(
+    (a, b) => a.slot - b.slot
+  );
   for (const b of sortedBatters) {
     const cost = calculatePlayerCost(b.attributes);
     const pa = (b.pa * scaleFactor).toFixed(0);
@@ -387,7 +436,11 @@ export function generateSimulationMarkdownReport(
 ): MarkdownExportOutput {
   const entries = collectExportEntries(input);
   const activeResult =
-    input.competitionMode === 'ranked100' ? input.rankedResult : input.mlbResult;
+    input.competitionMode === 'ranked100'
+      ? input.rankedResult
+      : input.competitionMode === 'headToHead'
+      ? (input.headToHeadResult ?? null)
+      : input.mlbResult;
   const hasDraft = hasUnsimulatedEditorDraft(input.currentLineup, activeResult);
   const exportedAt = (input.exportedAt ?? new Date()).toISOString();
 
@@ -463,9 +516,18 @@ export function generateSimulationMarkdownReport(
     const u = entry.result.userTeamSummary;
     const est = getEntryEstimatedMetrics(entry);
     const sourceTag = `${entry.source === 'current' ? '目前模擬' : '快照'}${entry.isActiveDisplay ? ' (目前顯示中)' : ''}`;
-    const compShort = entry.competitionMode === 'ranked100' ? '100隊排名賽' : '30隊MLB';
+    const compShort =
+      entry.competitionMode === 'ranked100'
+        ? '100隊排名賽'
+        : entry.competitionMode === 'headToHead'
+        ? '兩隊1v1'
+        : '30隊MLB';
     const rulesShort = formatGameRulesShortLabel(entry.gameRules);
-    const budgetTag = `${entry.totalBudgetUsed}${entry.mode === 'budget' ? ' (限1800)' : ''}`;
+    const oppPts = entry.opponentTotalBudgetUsed;
+    const budgetTag =
+      entry.competitionMode === 'headToHead' && oppPts !== undefined
+        ? `A:${entry.totalBudgetUsed} / B:${oppPts}`
+        : `${entry.totalBudgetUsed}${entry.mode === 'budget' ? ' (限1800)' : ''}`;
 
     lines.push(
       `| ${idx + 1} | ${escapeMarkdownCell(entry.name)} | ${sourceTag} | ${compShort} | ${escapeMarkdownCell(rulesShort)} | ${budgetTag} | ${entry.seasons}季 (#${entry.seed}) | ${formatEntryRecordCell(entry)} | ${u.avgWinPct.toFixed(4)} | ${u.avgPythWinPct.toFixed(4)} | ${u.avgRunsPerGame.toFixed(2)} | ${getRunsAllowedPerGame(u).toFixed(2)} | ${formatSigned(u.avgRunDiff, 1)} | ${u.avgElo.toFixed(1)} | ${est.estimatedElo.toFixed(1)} | ${formatSigned(est.actualVsEstDiff, 1)} | ${est.pointBaselineElo.toFixed(1)} | ${formatSigned(est.allocationEfficiencyDelta, 1)} | ${formatEntryOutcomeCell(entry)} |`
@@ -524,6 +586,7 @@ export function generateSimulationMarkdownReport(
     const lg = entry.result.leagueAverages;
     const est = getEntryEstimatedMetrics(entry);
     const isRanked = entry.competitionMode === 'ranked100';
+    const isH2H = entry.competitionMode === 'headToHead';
 
     lines.push(
       `### [${idx + 1}] ${escapeMarkdownCell(entry.name)}${entry.isActiveDisplay ? ' (目前顯示中)' : ''}`
@@ -534,10 +597,10 @@ export function generateSimulationMarkdownReport(
       `- **來源**: ${entry.source === 'current' ? '目前未儲存模擬' : '已儲存實驗快照'}${entry.createdAt ? ` (建立時間: ${entry.createdAt})` : ''}`
     );
     lines.push(
-      `- **賽制與規模**: ${isRanked ? '100 隊排名賽模式' : '30 隊 MLB 聯盟賽'} · ${entry.seasons} 季 × 每季 ${entry.gamesPerSeason.toLocaleString()} 場 · PRNG Seed \`#${entry.seed}\` · 耗時 ${(entry.result.elapsedMs / 1000).toFixed(2)}s`
+      `- **賽制與規模**: ${isRanked ? '100 隊排名賽模式' : isH2H ? '兩隊 1v1 直接對戰' : '30 隊 MLB 聯盟賽'} · ${entry.seasons} 季 × 每季 ${entry.gamesPerSeason.toLocaleString()} 場 · PRNG Seed \`#${entry.seed}\` · 耗時 ${(entry.result.elapsedMs / 1000).toFixed(2)}s`
     );
     lines.push(
-      `- **實驗模式與預算**: ${entry.mode === 'budget' ? '1,800 點固定預算挑戰' : '自由變因實驗'} · 單人 200 點鎖定: ${entry.lockSinglePlayer200 ? '啟用' : '停用'} · 實際總點數: **${entry.totalBudgetUsed} 點**`
+      `- **實驗模式與預算**: ${entry.mode === 'budget' ? '1,800 點固定預算挑戰' : '自由變因實驗'} · 單人 200 點鎖定: ${entry.lockSinglePlayer200 ? '啟用' : '停用'} · ${isH2H && entry.opponentTotalBudgetUsed !== undefined ? `A 隊總點數 **${entry.totalBudgetUsed} 點** vs B 隊總點數 **${entry.opponentTotalBudgetUsed} 點**` : `實際總點數: **${entry.totalBudgetUsed} 點**`}`
     );
     for (const ruleLine of formatRuleDetailsMarkdown(entry.gameRules)) {
       lines.push(ruleLine);
@@ -545,7 +608,26 @@ export function generateSimulationMarkdownReport(
     lines.push('');
 
     lines.push('#### 團隊戰績、Elo 與聯盟環境');
-    if (isRanked && entry.result.rankedSummary) {
+    if (isH2H && entry.result.headToHeadSummary) {
+      const h2h = entry.result.headToHeadSummary;
+      const tA = h2h.teamA;
+      const tB = h2h.teamB;
+      lines.push(
+        `- **1v1 總對戰戰績 (${h2h.gamesPerSeason} 場制)**: **A 隊 ${tA.avgW.toFixed(1)}W - ${tA.avgL.toFixed(1)}L (${tA.avgWinPct.toFixed(4)})** vs **B 隊 ${tB.avgW.toFixed(1)}W - ${tB.avgL.toFixed(1)}L (${tB.avgWinPct.toFixed(4)})** · 95% CI [${tA.ci95W[0].toFixed(1)}, ${tA.ci95W[1].toFixed(1)}]`
+      );
+      lines.push(
+        `- **單季勝出與 BO7**: A 隊單季勝出率 **${tA.seasonWinPct.toFixed(1)}%** / 平手 ${h2h.seasonTiePct.toFixed(1)}% / B 隊勝出 ${tB.seasonWinPct.toFixed(1)}% · 七戰四勝制 (BO7) 理論奪冠率 A **${tA.bestOfSevenWinPct.toFixed(1)}%** vs B **${tB.bestOfSevenWinPct.toFixed(1)}%**`
+      );
+      lines.push(
+        `- **雙隊得分與畢氏勝率**: A 隊 **${tA.avgRunsPerGame.toFixed(2)} R/G** (Pyth ${tA.avgPythWinPct.toFixed(4)}) vs B 隊 **${tB.avgRunsPerGame.toFixed(2)} R/G** (Pyth ${tB.avgPythWinPct.toFixed(4)}) · 單季得失差 A ${formatSigned(tA.avgRunDiff, 1)}`
+      );
+      lines.push(
+        `- **賽前預估 vs 季末零和 Elo**: 賽前預估 A ${tA.estimatedElo.toFixed(1)} vs B ${tB.estimatedElo.toFixed(1)} (差 ${formatSigned(h2h.preMatchEstimatedEloDiff, 1)}, 理論勝率 ${(h2h.preMatchExpectedWinPctA * 100).toFixed(1)}%) · 季末實際 A **${tA.avgElo.toFixed(1)}** vs B **${tB.avgElo.toFixed(1)}** (Elo 合計 ${(tA.avgElo + tB.avgElo).toFixed(1)})`
+      );
+      lines.push(
+        `- **膠著與關鍵情境 (每季平均)**: 1 分差 ${h2h.avgOneRunGames.toFixed(1)} 場 (A ${tA.oneRunW.toFixed(1)}W-${tA.oneRunL.toFixed(1)}L) · 延長賽 ${h2h.avgExtraInningGames.toFixed(1)} 場 (A ${tA.extraInningW.toFixed(1)}W-${tA.extraInningL.toFixed(1)}L) · 完封勝 A ${tA.shutoutW.toFixed(1)} 場 / B ${tB.shutoutW.toFixed(1)} 場`
+      );
+    } else if (isRanked && entry.result.rankedSummary) {
       const ranked = entry.result.rankedSummary;
       const ru = ranked.userTeam;
       const f162 = getRankedScaleFactor('per162', entry.gamesPerSeason);
@@ -590,8 +672,28 @@ export function generateSimulationMarkdownReport(
     }
     lines.push('');
 
-    // 1-9 Batter Table
-    lines.push(...formatBatterTableMarkdown(entry, input.rankedStatScale));
+    // 1-9 Batter Table(s)
+    if (isH2H && entry.result.headToHeadSummary) {
+      lines.push(
+        ...formatBatterTableMarkdown(
+          entry,
+          input.rankedStatScale,
+          `${escapeMarkdownCell(entry.result.headToHeadSummary.teamA.teamName)} 1～9 棒配點與打者數據`,
+          entry.result.headToHeadSummary.teamABatters
+        )
+      );
+      lines.push('');
+      lines.push(
+        ...formatBatterTableMarkdown(
+          entry,
+          input.rankedStatScale,
+          `${escapeMarkdownCell(entry.result.headToHeadSummary.teamB.teamName)} 1～9 棒配點與打者數據`,
+          entry.result.headToHeadSummary.teamBBatters
+        )
+      );
+    } else {
+      lines.push(...formatBatterTableMarkdown(entry, input.rankedStatScale));
+    }
     lines.push('');
 
     // Elo Trajectory Checkpoints

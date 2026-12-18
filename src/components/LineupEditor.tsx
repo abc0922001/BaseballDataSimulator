@@ -2,8 +2,10 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   CheckCircle2,
+  Copy,
   Flame,
   Lock,
   RotateCcw,
@@ -25,18 +27,24 @@ import {
   createTacticalHaloLineup,
   validateLineupBudget,
 } from '../engine/constants.ts';
+import { computeExpectedWinProb } from '../engine/elo.ts';
 import { estimateLineupElo } from '../engine/eloEstimator.ts';
 import { estimateTheoreticalSlashLine } from '../engine/probability.ts';
 import type { BatterConfig, CompetitionMode, ExperimentMode, PlayerAttributes } from '../engine/types.ts';
 
 interface LineupEditorProps {
   lineup: BatterConfig[];
+  opponentLineup?: BatterConfig[];
+  editingTeam?: 'A' | 'B';
   mode: ExperimentMode;
   lockSinglePlayer200: boolean;
   competitionMode?: CompetitionMode;
   onChangeLineup: (newLineup: BatterConfig[]) => void;
   onChangeMode: (newMode: ExperimentMode) => void;
   onChangeLock200: (locked: boolean) => void;
+  onChangeEditingTeam?: (team: 'A' | 'B') => void;
+  onSwapTeams?: () => void;
+  onCopyTeamAToB?: () => void;
 }
 
 const ATTRIBUTE_KEYS: readonly {
@@ -161,16 +169,36 @@ const LINEUP_PRESETS: readonly LineupPresetDefinition[] = [
 
 export const LineupEditor: React.FC<LineupEditorProps> = ({
   lineup,
+  opponentLineup,
+  editingTeam = 'A',
   mode,
   lockSinglePlayer200,
   competitionMode = 'ranked100',
   onChangeLineup,
   onChangeMode,
   onChangeLock200,
+  onChangeEditingTeam,
+  onSwapTeams,
+  onCopyTeamAToB,
 }) => {
   const [swapStatus, setSwapStatus] = useState<string>('');
-  const budgetInfo = validateLineupBudget(lineup, lockSinglePlayer200);
-  const eloEstimate = useMemo(() => estimateLineupElo(lineup), [lineup]);
+  const isHeadToHead = competitionMode === 'headToHead' && Boolean(opponentLineup);
+  const activeLineup = isHeadToHead && editingTeam === 'B' && opponentLineup ? opponentLineup : lineup;
+  const budgetInfo = validateLineupBudget(activeLineup, lockSinglePlayer200);
+  const eloEstimate = useMemo(() => estimateLineupElo(activeLineup), [activeLineup]);
+  const teamAEstimate = useMemo(() => estimateLineupElo(lineup), [lineup]);
+  const teamBEstimate = useMemo(
+    () => (opponentLineup ? estimateLineupElo(opponentLineup) : null),
+    [opponentLineup]
+  );
+  const teamABudget = useMemo(
+    () => validateLineupBudget(lineup, lockSinglePlayer200),
+    [lineup, lockSinglePlayer200]
+  );
+  const teamBBudget = useMemo(
+    () => (opponentLineup ? validateLineupBudget(opponentLineup, lockSinglePlayer200) : null),
+    [opponentLineup, lockSinglePlayer200]
+  );
 
   const handleAttrChange = (
     index: number,
@@ -178,7 +206,7 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
     rawValue: number
   ) => {
     const val = Math.max(0, Math.min(100, Math.round(rawValue || 0)));
-    const next = lineup.map((b, i) =>
+    const next = activeLineup.map((b, i) =>
       i === index
         ? {
             ...b,
@@ -193,13 +221,13 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
   };
 
   const handleNameChange = (index: number, newName: string) => {
-    const next = lineup.map((b, i) => (i === index ? { ...b, name: newName } : b));
+    const next = activeLineup.map((b, i) => (i === index ? { ...b, name: newName } : b));
     onChangeLineup(next);
   };
 
   const handleSwapSlots = (indexA: number, indexB: number) => {
-    if (indexB < 0 || indexB >= lineup.length) return;
-    const next = [...lineup];
+    if (indexB < 0 || indexB >= activeLineup.length) return;
+    const next = [...activeLineup];
     const temp = next[indexA];
     next[indexA] = next[indexB];
     next[indexB] = temp;
@@ -230,7 +258,17 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
     if (preset.lock200 !== undefined) {
       onChangeLock200(preset.lock200);
     }
-    onChangeLineup(preset.buildLineup());
+    const built = preset.buildLineup();
+    if (isHeadToHead && editingTeam === 'B') {
+      onChangeLineup(
+        built.map((b, i) => ({
+          ...b,
+          id: `H2H-B-B${i + 1}`,
+        }))
+      );
+      return;
+    }
+    onChangeLineup(built);
   };
 
   return (
@@ -240,11 +278,15 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Sliders className="w-5 h-5 text-blue-500 dark:text-blue-400" aria-hidden="true" />
-            主角隊 1～9 棒打線配置實驗室 (Lineup & Point Pool)
+            {isHeadToHead
+              ? `1v1 雙隊打線配置實驗室 — 目前編輯：${editingTeam === 'A' ? 'A 隊 (我方打線)' : 'B 隊 (對手打線)'}`
+              : '主角隊 1～9 棒打線配置實驗室 (Lineup & Point Pool)'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {competitionMode === 'ranked100'
               ? '將以此 1～9 棒打線挑戰 99 支隱藏 Elo 1200–1900 對手（主角無隱藏 Elo，全聯盟開季 1500 起跑）'
+              : competitionMode === 'headToHead'
+              ? '點選下方 A 隊或 B 隊卡片即可切換編輯雙方 1～9 棒打線，即時檢視賽前理論 Elo 差與勝率預測'
               : '其餘 29 支對照組球隊全能力恆定為 50，確保勝率與進階數據變化 100% 來自受測打線'}
           </p>
         </div>
@@ -278,6 +320,140 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 1v1 Head-to-Head Team Selector & Pre-Match Elo Forecast */}
+      {isHeadToHead && teamBEstimate && teamBBudget && (
+        <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+          {/* Team A Card */}
+          <button
+            type="button"
+            onClick={() => onChangeEditingTeam?.('A')}
+            aria-pressed={editingTeam === 'A'}
+            className={`lg:col-span-5 text-left rounded-lg p-3 border transition cursor-pointer ${
+              editingTeam === 'A'
+                ? 'bg-blue-50/90 dark:bg-blue-950/40 border-blue-500 ring-2 ring-blue-500/20'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-blue-400'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
+                  A 隊 (我方)
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                  {editingTeam === 'A' ? '目前編輯中' : '點擊切換編輯'}
+                </span>
+              </div>
+              <span
+                className={`text-xs font-mono font-bold ${
+                  mode === 'budget' && !teamABudget.isValid
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {teamAEstimate.totalBudgetUsed} 點
+                {mode === 'budget' && !teamABudget.isValid ? ' (超支)' : ''}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-600 dark:text-slate-400">
+              <span>
+                預估 Elo{' '}
+                <strong className="text-violet-600 dark:text-violet-400">
+                  {teamAEstimate.estimatedElo.toFixed(1)}
+                </strong>
+              </span>
+              <span>理論 ~{teamAEstimate.expectedRunsPerGame.toFixed(2)} R/G</span>
+            </div>
+          </button>
+
+          {/* Center Pre-Match Forecast & Quick Actions */}
+          <div className="lg:col-span-2 flex flex-col items-center justify-center gap-1.5 px-2 py-1 text-center">
+            <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+              <div>
+                Elo 差{' '}
+                <strong className="text-indigo-600 dark:text-indigo-400">
+                  {teamAEstimate.estimatedElo - teamBEstimate.estimatedElo >= 0 ? '+' : ''}
+                  {(teamAEstimate.estimatedElo - teamBEstimate.estimatedElo).toFixed(1)}
+                </strong>
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                理論勝率 A{' '}
+                {(
+                  computeExpectedWinProb(
+                    teamAEstimate.estimatedElo,
+                    teamBEstimate.estimatedElo
+                  ) * 100
+                ).toFixed(1)}
+                %
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {onSwapTeams && (
+                <button
+                  type="button"
+                  onClick={onSwapTeams}
+                  className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3 h-3" aria-hidden="true" />
+                  對調 A/B
+                </button>
+              )}
+              {onCopyTeamAToB && (
+                <button
+                  type="button"
+                  onClick={onCopyTeamAToB}
+                  className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" aria-hidden="true" />
+                  複製 A→B
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Team B Card */}
+          <button
+            type="button"
+            onClick={() => onChangeEditingTeam?.('B')}
+            aria-pressed={editingTeam === 'B'}
+            className={`lg:col-span-5 text-left rounded-lg p-3 border transition cursor-pointer ${
+              editingTeam === 'B'
+                ? 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-500 ring-2 ring-rose-500/20'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-rose-400'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">
+                  B 隊 (對手)
+                </span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                  {editingTeam === 'B' ? '目前編輯中' : '點擊切換編輯'}
+                </span>
+              </div>
+              <span
+                className={`text-xs font-mono font-bold ${
+                  mode === 'budget' && !teamBBudget.isValid
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {teamBEstimate.totalBudgetUsed} 點
+                {mode === 'budget' && !teamBBudget.isValid ? ' (超支)' : ''}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-600 dark:text-slate-400">
+              <span>
+                預估 Elo{' '}
+                <strong className="text-violet-600 dark:text-violet-400">
+                  {teamBEstimate.estimatedElo.toFixed(1)}
+                </strong>
+              </span>
+              <span>理論 ~{teamBEstimate.expectedRunsPerGame.toFixed(2)} R/G</span>
+            </div>
+          </button>
+        </div>
+      )}
 
       {/* Presets & Budget Meter Bar */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 my-4">
@@ -474,7 +650,7 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 text-xs">
-            {lineup.map((batter, idx) => {
+            {activeLineup.map((batter, idx) => {
               const pCost = calculatePlayerCost(batter.attributes);
               const slash = estimateTheoreticalSlashLine(batter.attributes);
               const isSlotViolating =
@@ -511,7 +687,7 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
                         </button>
                         <button
                           type="button"
-                          disabled={idx === lineup.length - 1}
+                          disabled={idx === activeLineup.length - 1}
                           onClick={() => handleSwapSlots(idx, idx + 1)}
                           title={`將第 ${batter.slot} 棒下移`}
                           aria-label={`將第 ${batter.slot} 棒下移`}

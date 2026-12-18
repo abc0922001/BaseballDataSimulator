@@ -41,6 +41,11 @@ import {
   simulateGame,
 } from '../src/engine/gameSimulator.ts';
 import {
+  computeBestOfSevenWinProb,
+  createOpponentBaselineLineup,
+  runHeadToHeadSimulation,
+} from '../src/engine/headToHeadMode.ts';
+import {
   collectExportEntries,
   escapeMarkdownCell,
   generateSimulationMarkdownReport,
@@ -1546,5 +1551,157 @@ describe('1.8 Markdown Export Suite (TC-EXPORT-01 ~ 05)', () => {
     expect(fullOut.markdown).toContain('**草稿總點數**: 1650 點');
     expect(fullOut.markdown).toContain('競爭排名上下文（全部 100 隊）');
     expect(fullOut.markdown).toContain('| #100 |');
+  });
+});
+
+describe('1.9 Head-to-Head 1v1 Mode Suite (TC-H2H-01 ~ 06)', () => {
+  it('TC-H2H-01: Baseline all-50 vs all-50 converges near .500 Win% and preserves strict zero-sum Elo', () => {
+    const res = runHeadToHeadSimulation({
+      teamALineup: createBaselineLineup(),
+      teamBLineup: createOpponentBaselineLineup(),
+      seasons: 20,
+      gamesPerSeason: 162,
+      seed: 2026,
+      gameRules: DEFAULT_STANDARD_RULES,
+    });
+
+    const h2h = res.headToHeadSummary!;
+    expect(res.competitionMode).toBe('headToHead');
+    expect(h2h).toBeDefined();
+    expect(h2h.gamesPerSeason).toBe(162);
+    expect(h2h.totalGamesSimulated).toBe(20 * 162);
+    expect(h2h.teamA.avgW + h2h.teamA.avgL).toBeCloseTo(162, 6);
+    expect(h2h.teamA.avgWinPct).toBeGreaterThanOrEqual(0.47);
+    expect(h2h.teamA.avgWinPct).toBeLessThanOrEqual(0.53);
+    expect(h2h.teamA.avgElo + h2h.teamB.avgElo).toBeCloseTo(INITIAL_ELO * 2, 6);
+    expect(h2h.teamA.avgElo).toBeGreaterThanOrEqual(1475);
+    expect(h2h.teamA.avgElo).toBeLessThanOrEqual(1525);
+    expect(h2h.teamAEloTrajectory[0].game).toBe(0);
+    expect(h2h.teamAEloTrajectory[0].meanElo).toBe(INITIAL_ELO);
+    expect(h2h.teamAEloTrajectory[h2h.teamAEloTrajectory.length - 1].game).toBe(162);
+  });
+
+  it('TC-H2H-02: Stronger lineup dominates baseline and swapping A/B lineups mirrors win% and runs', () => {
+    const tactical = createTacticalHaloLineup();
+    const baseline = createOpponentBaselineLineup();
+
+    const forward = runHeadToHeadSimulation({
+      teamALineup: tactical,
+      teamBLineup: baseline,
+      seasons: 15,
+      gamesPerSeason: 162,
+      seed: 4242,
+    });
+
+    const swapped = runHeadToHeadSimulation({
+      teamALineup: baseline,
+      teamBLineup: tactical,
+      seasons: 15,
+      gamesPerSeason: 162,
+      seed: 4242,
+    });
+
+    const fwdH2H = forward.headToHeadSummary!;
+    const swpH2H = swapped.headToHeadSummary!;
+
+    expect(fwdH2H.teamA.avgWinPct).toBeGreaterThan(0.56);
+    expect(fwdH2H.teamA.avgElo).toBeGreaterThan(1540);
+    expect(fwdH2H.teamA.avgRunsPerGame).toBeGreaterThan(fwdH2H.teamB.avgRunsPerGame);
+    expect(fwdH2H.teamA.avgWinPct + swpH2H.teamA.avgWinPct).toBeCloseTo(1.0, 1);
+  });
+
+  it('TC-H2H-03: Deterministic PRNG seed reproduces identically across 7, 162, and 1000-game modes', () => {
+    const run1 = runHeadToHeadSimulation({
+      teamALineup: createModernBaseballLineup(),
+      teamBLineup: createOpponentBaselineLineup(),
+      seasons: 10,
+      gamesPerSeason: 7,
+      seed: 9001,
+    });
+    const run2 = runHeadToHeadSimulation({
+      teamALineup: createModernBaseballLineup(),
+      teamBLineup: createOpponentBaselineLineup(),
+      seasons: 10,
+      gamesPerSeason: 7,
+      seed: 9001,
+    });
+
+    expect(run1.headToHeadSummary!.teamA).toEqual(run2.headToHeadSummary!.teamA);
+    expect(run1.headToHeadSummary!.teamB).toEqual(run2.headToHeadSummary!.teamB);
+    expect(run1.headToHeadSummary!.teamAEloTrajectory.length).toBe(8); // G0..G7
+    expect(run1.headToHeadSummary!.teamA.avgW + run1.headToHeadSummary!.teamA.avgL).toBeCloseTo(7, 6);
+  });
+
+  it('TC-H2H-04: Outputs 18 unique batters, exact BO7 probability, and valid clutch counters', () => {
+    expect(computeBestOfSevenWinProb(0)).toBe(0);
+    expect(computeBestOfSevenWinProb(0.5)).toBeCloseTo(0.5, 8);
+    expect(computeBestOfSevenWinProb(1)).toBe(1);
+    expect(computeBestOfSevenWinProb(0.6)).toBeCloseTo(0.710208, 6);
+
+    const res = runHeadToHeadSimulation({
+      teamALineup: createTacticalHaloLineup(),
+      teamBLineup: createModernBaseballLineup(),
+      seasons: 5,
+      gamesPerSeason: 162,
+      seed: 5555,
+    });
+
+    const h2h = res.headToHeadSummary!;
+    expect(res.allBatters.length).toBe(18);
+    expect(res.userBatters.length).toBe(9);
+    expect(h2h.teamABatters.length).toBe(9);
+    expect(h2h.teamBBatters.length).toBe(9);
+
+    const uniqueIds = new Set(res.allBatters.map((b) => b.playerId));
+    expect(uniqueIds.size).toBe(18);
+    expect(h2h.avgOneRunGames).toBeGreaterThanOrEqual(0);
+    expect(h2h.teamA.oneRunW + h2h.teamA.oneRunL).toBeCloseTo(h2h.avgOneRunGames, 6);
+    expect(h2h.teamA.extraInningW + h2h.teamA.extraInningL).toBeCloseTo(h2h.avgExtraInningGames, 6);
+  });
+
+  it('TC-H2H-05: Compatible with mlbProGame rules (12-inning cap, zero ties, cooling impact)', () => {
+    const res = runHeadToHeadSimulation({
+      teamALineup: createMinCostRank1Lineup(),
+      teamBLineup: createOpponentBaselineLineup(),
+      seasons: 5,
+      gamesPerSeason: 162,
+      seed: 2026,
+      gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+    });
+
+    const h2h = res.headToHeadSummary!;
+    expect(res.gameRules.mode).toBe('mlbProGame');
+    expect(res.ruleImpact.maxInningsObserved).toBeLessThanOrEqual(12);
+    expect(h2h.teamA.avgW + h2h.teamA.avgL).toBeCloseTo(162, 6);
+    expect(res.ruleImpact.userTeamCooledPA).toBeGreaterThan(0);
+  });
+
+  it('TC-H2H-06: Markdown export includes headToHead run with both Team A and Team B batter tables', () => {
+    const h2hRes = runHeadToHeadSimulation({
+      teamALineup: createTacticalHaloLineup(),
+      teamBLineup: createModernBaseballLineup(),
+      seasons: 3,
+      gamesPerSeason: 162,
+      seed: 2026,
+      gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+    });
+
+    const out = generateSimulationMarkdownReport({
+      competitionMode: 'headToHead',
+      rankedStatScale: 'raw1000',
+      currentMode: 'budget',
+      lockSinglePlayer200: false,
+      currentLineup: createTacticalHaloLineup(),
+      rankedResult: null,
+      mlbResult: null,
+      headToHeadResult: h2hRes,
+      snapshots: [],
+    });
+
+    expect(out.entryCount).toBe(1);
+    expect(out.markdown).toContain('兩隊 1v1 直接對戰');
+    expect(out.markdown).toContain('七戰四勝制 (BO7)');
+    expect(out.markdown).toContain('A 隊 (我方打線) 1～9 棒配點與打者數據');
+    expect(out.markdown).toContain('B 隊 (對手打線) 1～9 棒配點與打者數據');
   });
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, BarChart2, GitCompare, Layers, Moon, Sun, Trophy } from 'lucide-react';
+import { Activity, BarChart2, GitCompare, Layers, Moon, Sun, Swords, Trophy } from 'lucide-react';
 import {
   calculateLineupTotalCost,
   createBaselineLineup,
@@ -11,6 +11,12 @@ import {
   cloneGameRules,
   formatGameRulesShortLabel,
 } from './engine/gameRules.ts';
+import {
+  DEFAULT_H2H_GAMES_PER_SEASON,
+  DEFAULT_H2H_SEASONS,
+  createOpponentBaselineLineup,
+  runHeadToHeadSimulation,
+} from './engine/headToHeadMode.ts';
 import {
   collectExportEntries,
   generateSimulationMarkdownReport,
@@ -37,6 +43,7 @@ import { GameRulesPanel } from './components/GameRulesPanel.tsx';
 import { SimulationControls } from './components/SimulationControls.tsx';
 import { StandingsView } from './components/StandingsView.tsx';
 import { RankedStandingsView } from './components/RankedStandingsView.tsx';
+import { HeadToHeadView } from './components/HeadToHeadView.tsx';
 import { LeaderboardView } from './components/LeaderboardView.tsx';
 import { SnapshotCompare } from './components/SnapshotCompare.tsx';
 import {
@@ -79,12 +86,20 @@ export const App: React.FC = () => {
   const [rankedStatScale, setRankedStatScale] = useState<RankedStatScale>('raw1000');
 
   const [lineup, setLineup] = useState<BatterConfig[]>(() => createBaselineLineup());
+  const [opponentLineup, setOpponentLineup] = useState<BatterConfig[]>(() =>
+    createOpponentBaselineLineup()
+  );
+  const [editingTeam, setEditingTeam] = useState<'A' | 'B'>('A');
   const [mode, setMode] = useState<ExperimentMode>('free');
   const [lockSinglePlayer200, setLockSinglePlayer200] = useState<boolean>(false);
   const [gameRules, setGameRules] = useState<GameRulesConfig>(() =>
     cloneGameRules(DEFAULT_MLB_PRO_GAME_RULES)
   );
   const [mlbSeasons, setMlbSeasons] = useState<number>(30);
+  const [h2hSeasons, setH2hSeasons] = useState<number>(DEFAULT_H2H_SEASONS);
+  const [h2hGamesPerSeason, setH2hGamesPerSeason] = useState<number>(
+    DEFAULT_H2H_GAMES_PER_SEASON
+  );
   const [seed, setSeed] = useState<number>(2026);
   const [useRandomSeed, setUseRandomSeed] = useState<boolean>(false);
 
@@ -95,14 +110,24 @@ export const App: React.FC = () => {
   });
   const [mlbResult, setMlbResult] = useState<MonteCarloResult | null>(null);
   const [rankedResult, setRankedResult] = useState<MonteCarloResult | null>(null);
+  const [h2hResult, setH2hResult] = useState<MonteCarloResult | null>(null);
   const [snapshots, setSnapshots] = useState<ExperimentSnapshot[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>('standings');
   const [exportFeedback, setExportFeedback] = useState<ExportFeedbackState | null>(null);
   const exportTimerRef = useRef<number | null>(null);
 
   const effectiveSeasons =
-    competitionMode === 'ranked100' ? DEFAULT_RANKED_SEASONS : mlbSeasons;
-  const result = competitionMode === 'ranked100' ? rankedResult : mlbResult;
+    competitionMode === 'ranked100'
+      ? DEFAULT_RANKED_SEASONS
+      : competitionMode === 'headToHead'
+      ? h2hSeasons
+      : mlbSeasons;
+  const result =
+    competitionMode === 'ranked100'
+      ? rankedResult
+      : competitionMode === 'headToHead'
+      ? h2hResult
+      : mlbResult;
 
   const workerRef = useRef<Worker | null>(null);
   const tabRefs = useRef<Record<ActiveTab, HTMLButtonElement | null>>({
@@ -207,7 +232,11 @@ export const App: React.FC = () => {
   };
 
   const budgetValidation = validateLineupBudget(lineup, lockSinglePlayer200);
-  const canRunSimulation = mode === 'free' || budgetValidation.isValid;
+  const opponentBudgetValidation = validateLineupBudget(opponentLineup, lockSinglePlayer200);
+  const canRunSimulation =
+    mode === 'free' ||
+    (budgetValidation.isValid &&
+      (competitionMode !== 'headToHead' || opponentBudgetValidation.isValid));
 
   const executeSimulation = (
     targetCompMode: CompetitionMode,
@@ -215,7 +244,9 @@ export const App: React.FC = () => {
     targetSeasons: number,
     targetSeed: number,
     targetRules: GameRulesConfig,
-    onComplete?: (res: MonteCarloResult) => void
+    onComplete?: (res: MonteCarloResult) => void,
+    targetOpponentLineup?: BatterConfig[],
+    targetGamesPerSeason?: number
   ) => {
     setIsRunning(true);
     setProgress({ completed: 0, total: targetSeasons });
@@ -240,6 +271,8 @@ export const App: React.FC = () => {
         } else if (msg.type === 'COMPLETE') {
           if (targetCompMode === 'ranked100') {
             setRankedResult(msg.result);
+          } else if (targetCompMode === 'headToHead') {
+            setH2hResult(msg.result);
           } else {
             setMlbResult(msg.result);
           }
@@ -261,6 +294,10 @@ export const App: React.FC = () => {
         rankedConfig:
           targetCompMode === 'ranked100' ? DEFAULT_RANKED_CONFIG : undefined,
         userLineup: targetLineup,
+        opponentLineup:
+          targetCompMode === 'headToHead' ? targetOpponentLineup : undefined,
+        gamesPerSeason:
+          targetCompMode === 'headToHead' ? targetGamesPerSeason : undefined,
         userTeamId: 'AL-E-1',
         seasons: targetSeasons,
         seed: targetSeed,
@@ -277,6 +314,15 @@ export const App: React.FC = () => {
               gameRules: targetRules,
               rankedConfig: DEFAULT_RANKED_CONFIG,
             })
+          : targetCompMode === 'headToHead'
+          ? runHeadToHeadSimulation({
+              teamALineup: targetLineup,
+              teamBLineup: targetOpponentLineup ?? createOpponentBaselineLineup(),
+              seasons: targetSeasons,
+              gamesPerSeason: targetGamesPerSeason ?? DEFAULT_H2H_GAMES_PER_SEASON,
+              seed: targetSeed,
+              gameRules: targetRules,
+            })
           : runMonteCarloSimulation({
               userLineup: targetLineup,
               seasons: targetSeasons,
@@ -285,6 +331,8 @@ export const App: React.FC = () => {
             });
       if (targetCompMode === 'ranked100') {
         setRankedResult(res);
+      } else if (targetCompMode === 'headToHead') {
+        setH2hResult(res);
       } else {
         setMlbResult(res);
       }
@@ -345,24 +393,60 @@ export const App: React.FC = () => {
     if (useRandomSeed) {
       setSeed(effectiveSeed);
     }
-    executeSimulation(competitionMode, lineup, effectiveSeasons, effectiveSeed, gameRules);
+    executeSimulation(
+      competitionMode,
+      lineup,
+      effectiveSeasons,
+      effectiveSeed,
+      gameRules,
+      undefined,
+      opponentLineup,
+      h2hGamesPerSeason
+    );
   };
 
   const handleSaveSnapshot = (customName: string) => {
     if (!result) return;
     const snapCompMode = result.competitionMode ?? competitionMode;
     const ruleTag = result.gameRules.mode === 'mlbProGame' ? ' · 遊戲規則' : '';
-    const compTag = snapCompMode === 'ranked100' ? ' · 100隊排名賽' : '';
+    const compTag =
+      snapCompMode === 'ranked100'
+        ? ' · 100隊排名賽'
+        : snapCompMode === 'headToHead'
+        ? ' · 兩隊1v1'
+        : '';
     const defaultName =
       customName ||
       `實驗 #${snapshots.length + 1} (${mode === 'budget' ? '1800點' : '自由'}${compTag}${ruleTag} · ${result.seasons}季)`;
+    const oppSnapLineup =
+      snapCompMode === 'headToHead'
+        ? result.headToHeadSummary
+          ? [...result.headToHeadSummary.teamBBatters]
+              .sort((a, b) => a.slot - b.slot)
+              .map((b) => ({
+                id: b.playerId,
+                name: b.playerName,
+                slot: b.slot,
+                attributes: { ...b.attributes },
+              }))
+          : opponentLineup.map((b) => ({
+              ...b,
+              attributes: { ...b.attributes },
+            }))
+        : undefined;
     const newSnap: ExperimentSnapshot = {
       id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: defaultName,
       createdAt: new Date().toISOString(),
       mode,
       competitionMode: snapCompMode,
-      gamesPerSeason: result.gamesPerSeason ?? (snapCompMode === 'ranked100' ? 1000 : 162),
+      gamesPerSeason:
+        result.gamesPerSeason ??
+        (snapCompMode === 'ranked100'
+          ? 1000
+          : snapCompMode === 'headToHead'
+          ? h2hGamesPerSeason
+          : 162),
       lockSinglePlayer200,
       seed: result.seed,
       seasons: result.seasons,
@@ -371,6 +455,10 @@ export const App: React.FC = () => {
         ...b,
         attributes: { ...b.attributes },
       })),
+      opponentLineup: oppSnapLineup,
+      opponentTotalBudgetUsed: oppSnapLineup
+        ? calculateLineupTotalCost(oppSnapLineup)
+        : undefined,
       gameRules: cloneGameRules(result.gameRules),
       result,
     };
@@ -379,7 +467,14 @@ export const App: React.FC = () => {
   };
 
   const handleRestoreSnapshot = (snap: ExperimentSnapshot) => {
-    const snapCompMode = snap.competitionMode ?? snap.result.competitionMode ?? 'mlb30';
+    const snapCompMode =
+      snap.competitionMode ??
+      snap.result.competitionMode ??
+      (snap.result.headToHeadSummary
+        ? 'headToHead'
+        : snap.result.rankedSummary
+        ? 'ranked100'
+        : 'mlb30');
     setCompetitionMode(snapCompMode);
     setMode(snap.mode);
     setLockSinglePlayer200(snap.lockSinglePlayer200);
@@ -387,6 +482,20 @@ export const App: React.FC = () => {
     if (snapCompMode === 'mlb30') {
       setMlbSeasons(snap.seasons);
       setMlbResult(snap.result);
+    } else if (snapCompMode === 'headToHead') {
+      setH2hSeasons(snap.seasons);
+      setH2hGamesPerSeason(
+        snap.gamesPerSeason ?? snap.result.gamesPerSeason ?? DEFAULT_H2H_GAMES_PER_SEASON
+      );
+      setH2hResult(snap.result);
+      if (snap.opponentLineup) {
+        setOpponentLineup(
+          snap.opponentLineup.map((b) => ({
+            ...b,
+            attributes: { ...b.attributes },
+          }))
+        );
+      }
     } else {
       setRankedResult(snap.result);
     }
@@ -430,6 +539,7 @@ export const App: React.FC = () => {
     currentLineup: lineup,
     rankedResult,
     mlbResult,
+    headToHeadResult: h2hResult,
     snapshots,
   };
 
@@ -490,6 +600,8 @@ export const App: React.FC = () => {
             <span className="px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
               {competitionMode === 'ranked100'
                 ? '100 隊排名賽 × 1,000 場 × 100 季'
+                : competitionMode === 'headToHead'
+                ? `兩隊 1v1 對戰 × ${h2hGamesPerSeason.toLocaleString()} 場 × ${h2hSeasons} 季`
                 : '30 隊 × 162 場 (DH 制)'}
             </span>
             <span className="px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 hidden sm:inline">
@@ -572,18 +684,66 @@ export const App: React.FC = () => {
               <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
               100 隊排名賽模式 (1,000 場 × 100 季)
             </button>
+
+            <button
+              type="button"
+              disabled={isRunning}
+              aria-pressed={competitionMode === 'headToHead'}
+              onClick={() => setCompetitionMode('headToHead')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                competitionMode === 'headToHead'
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Swords className="w-3.5 h-3.5" aria-hidden="true" />
+              兩隊 1v1 直接對戰 (Head-to-Head)
+            </button>
           </div>
         </section>
 
         {/* Section 1: Lineup Editor & Point Pool */}
         <LineupEditor
           lineup={lineup}
+          opponentLineup={opponentLineup}
+          editingTeam={editingTeam}
           mode={mode}
           lockSinglePlayer200={lockSinglePlayer200}
           competitionMode={competitionMode}
-          onChangeLineup={setLineup}
+          onChangeLineup={(nextLineup) => {
+            if (competitionMode === 'headToHead' && editingTeam === 'B') {
+              setOpponentLineup(nextLineup);
+            } else {
+              setLineup(nextLineup);
+            }
+          }}
           onChangeMode={setMode}
           onChangeLock200={setLockSinglePlayer200}
+          onChangeEditingTeam={setEditingTeam}
+          onSwapTeams={() => {
+            const nextA = opponentLineup.map((b, i) => ({
+              ...b,
+              id: `AL-E-1-B${i + 1}`,
+              attributes: { ...b.attributes },
+            }));
+            const nextB = lineup.map((b, i) => ({
+              ...b,
+              id: `H2H-B-B${i + 1}`,
+              attributes: { ...b.attributes },
+            }));
+            setLineup(nextA);
+            setOpponentLineup(nextB);
+          }}
+          onCopyTeamAToB={() => {
+            setOpponentLineup(
+              lineup.map((b, i) => ({
+                ...b,
+                id: `H2H-B-B${i + 1}`,
+                name: b.name.startsWith('主角隊') ? `對手第 ${i + 1} 棒` : b.name,
+                attributes: { ...b.attributes },
+              }))
+            );
+          }}
         />
 
         {/* Section 1.5: Game Ruleset Selector */}
@@ -597,6 +757,7 @@ export const App: React.FC = () => {
         <SimulationControls
           competitionMode={competitionMode}
           rankedGamesPerSeason={DEFAULT_RANKED_CONFIG.gamesPerSeason}
+          h2hGamesPerSeason={h2hGamesPerSeason}
           seasons={effectiveSeasons}
           seed={seed}
           useRandomSeed={useRandomSeed}
@@ -607,7 +768,14 @@ export const App: React.FC = () => {
           hasResult={result !== null}
           exportableCount={exportableCount}
           exportFeedback={exportFeedback}
-          onChangeSeasons={setMlbSeasons}
+          onChangeSeasons={(nextSeasons) => {
+            if (competitionMode === 'headToHead') {
+              setH2hSeasons(nextSeasons);
+            } else {
+              setMlbSeasons(nextSeasons);
+            }
+          }}
+          onChangeH2HGamesPerSeason={setH2hGamesPerSeason}
           onChangeSeed={setSeed}
           onToggleRandomSeed={setUseRandomSeed}
           onRunSimulation={handleRunClick}
@@ -642,6 +810,8 @@ export const App: React.FC = () => {
             <Activity className="w-4 h-4" aria-hidden="true" />
             {competitionMode === 'ranked100'
               ? '100 隊排名賽總榜與我的成績 (Ranked Standings)'
+              : competitionMode === 'headToHead'
+              ? '兩隊 1v1 直接對戰戰績儀表板 (Head-to-Head)'
               : '分區戰績與晉級率儀表板 (Standings & Playoff Odds)'}
           </button>
 
@@ -724,6 +894,30 @@ export const App: React.FC = () => {
                     className="px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer shadow-sm"
                   >
                     {isRunning ? '背景模擬運算中...' : '立即啟動 100 季排名賽模擬'}
+                  </button>
+                </div>
+              )
+            ) : competitionMode === 'headToHead' ? (
+              result && result.headToHeadSummary ? (
+                <HeadToHeadView result={result} />
+              ) : (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center shadow-xs dark:shadow-lg space-y-3">
+                  <Swords className="w-10 h-10 text-rose-500 mx-auto" aria-hidden="true" />
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {isRunning
+                      ? `正在背景執行兩隊 1v1 直接對戰模擬 (${progress.completed}/${progress.total} 季)...`
+                      : '尚未執行兩隊 1v1 直接對戰模擬'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
+                    可於上方分別配置 A 隊與 B 隊 1～9 棒打線，嚴格主客交替進行 {h2hSeasons} 季 × 每季 {h2hGamesPerSeason.toLocaleString()} 場正面交鋒，統計勝率、BO7 奪冠率、零和 Elo 軌跡與 18 位打者進階數據。
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!canRunSimulation || isRunning}
+                    onClick={handleRunClick}
+                    className="px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer shadow-sm"
+                  >
+                    {isRunning ? '背景模擬運算中...' : `立即啟動 ${h2hSeasons} 季 1v1 對戰模擬`}
                   </button>
                 </div>
               )

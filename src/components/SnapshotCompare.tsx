@@ -154,9 +154,11 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
               const u = s.result.userTeamSummary;
               const sCompMode = s.competitionMode ?? s.result.competitionMode ?? 'mlb30';
               const isRankedSnap = sCompMode === 'ranked100';
+              const isH2HSnap = sCompMode === 'headToHead';
               const sGames = s.gamesPerSeason ?? s.result.gamesPerSeason ?? (isRankedSnap ? 1000 : 162);
               const sScale = isRankedSnap ? getRankedScaleFactor(statScale, sGames) : 1;
               const sRankedRank = s.result.rankedSummary?.userTeam.eloRank;
+              const sH2H = s.result.headToHeadSummary;
               return (
                 <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                   <th scope="row" className="py-2 px-2 font-sans text-left font-semibold text-slate-900 dark:text-white">
@@ -164,12 +166,18 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
                     <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
                       {isRankedSnap
                         ? `100隊排名賽 · Elo #${sRankedRank ?? '-'} / 100`
+                        : isH2HSnap && sH2H
+                        ? `兩隊 1v1 對戰 (${sGames}場) · BO7 ${sH2H.teamA.bestOfSevenWinPct.toFixed(1)}%`
                         : '30隊 MLB 聯盟賽'}
                     </div>
                   </th>
                   <td className="py-2 px-2 font-sans text-slate-600 dark:text-slate-300">
                     <div>
-                      {s.mode === 'budget' ? '1800點預算' : '自由變因'} ({s.totalBudgetUsed}點)
+                      {s.mode === 'budget' ? '1800點預算' : '自由變因'} (
+                      {isH2HSnap && s.opponentTotalBudgetUsed !== undefined
+                        ? `A:${s.totalBudgetUsed} / B:${s.opponentTotalBudgetUsed}`
+                        : `${s.totalBudgetUsed}點`}
+                      )
                     </div>
                     <div
                       className={`text-[10px] font-semibold mt-0.5 ${
@@ -373,9 +381,25 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
         {compModeA !== compModeB && (
           <div className="text-[11px] px-3 py-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 text-indigo-800 dark:text-indigo-300 flex flex-wrap items-center gap-2">
             <span className="font-bold">跨賽制對照：</span>
-            <span>A 組為「{compModeA === 'ranked100' ? '100 隊排名賽' : '30 隊 MLB 聯盟賽'}」</span>
+            <span>
+              A 組為「
+              {compModeA === 'ranked100'
+                ? '100 隊排名賽'
+                : compModeA === 'headToHead'
+                ? '兩隊 1v1 對戰'
+                : '30 隊 MLB 聯盟賽'}
+              」
+            </span>
             <span>vs.</span>
-            <span>B 組為「{compModeB === 'ranked100' ? '100 隊排名賽' : '30 隊 MLB 聯盟賽'}」（因單季場數不同，Elo 軌跡疊圖暫隱藏）</span>
+            <span>
+              B 組為「
+              {compModeB === 'ranked100'
+                ? '100 隊排名賽'
+                : compModeB === 'headToHead'
+                ? '兩隊 1v1 對戰'
+                : '30 隊 MLB 聯盟賽'}
+              」（因單季場數不同，Elo 軌跡疊圖暫隱藏）
+            </span>
           </div>
         )}
 

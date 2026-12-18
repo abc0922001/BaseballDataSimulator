@@ -21,6 +21,9 @@ const PLOT_WIDTH = SVG_WIDTH - PAD_LEFT - PAD_RIGHT;
 const PLOT_HEIGHT = SVG_HEIGHT - PAD_TOP - PAD_BOTTOM;
 
 function buildXTicks(maxGame: number): number[] {
+  if (maxGame <= 10) {
+    return Array.from({ length: maxGame + 1 }, (_, i) => i);
+  }
   if (maxGame === 162) {
     return [0, 27, 54, 81, 108, 135, 162];
   }

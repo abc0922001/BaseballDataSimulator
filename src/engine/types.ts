@@ -5,7 +5,7 @@ export type PAOutcome = 'BB' | 'K' | 'Out' | '1B' | '2B' | '3B' | 'HR';
 
 export type ExperimentMode = 'free' | 'budget';
 
-export type CompetitionMode = 'mlb30' | 'ranked100';
+export type CompetitionMode = 'mlb30' | 'ranked100' | 'headToHead';
 
 export type RankedStatScale = 'raw1000' | 'per162';
 
@@ -78,6 +78,63 @@ export interface RankedSimulationSummary {
   distributionBins: RankedDistributionBin[];
   userTeam: RankedTeamSummary;
   standings: RankedTeamSummary[];
+}
+
+export interface HeadToHeadTeamSummary {
+  teamId: string;
+  teamName: string;
+  teamAbbrev: string;
+  isTeamA: boolean;
+  totalBudgetUsed: number;
+  estimatedElo: number;
+  expectedRunsPerGame: number;
+  pointBaselineElo: number;
+  avgG: number;
+  avgW: number;
+  avgL: number;
+  stdDevW: number;
+  ci95W: [number, number];
+  minW: number;
+  maxW: number;
+  avgWinPct: number;
+  avgR: number;
+  avgRA: number;
+  avgRunDiff: number;
+  avgRunsPerGame: number;
+  avgRunsAllowedPerGame: number;
+  avgPythWinPct: number;
+  avgPythW: number;
+  avgElo: number;
+  deltaElo: number;
+  stdDevElo: number;
+  minElo: number;
+  maxElo: number;
+  peakElo: number;
+  valleyElo: number;
+  seasonWinPct: number;
+  bestOfSevenWinPct: number;
+  oneRunW: number;
+  oneRunL: number;
+  extraInningW: number;
+  extraInningL: number;
+  shutoutW: number;
+}
+
+export interface HeadToHeadSummary {
+  gamesPerSeason: number;
+  totalGamesSimulated: number;
+  teamA: HeadToHeadTeamSummary;
+  teamB: HeadToHeadTeamSummary;
+  seasonTiePct: number;
+  avgOneRunGames: number;
+  avgExtraInningGames: number;
+  avgShutoutGames: number;
+  preMatchEstimatedEloDiff: number;
+  preMatchExpectedWinPctA: number;
+  teamAEloTrajectory: EloTrajectoryPoint[];
+  teamBEloTrajectory: EloTrajectoryPoint[];
+  teamABatters: BatterStats[];
+  teamBBatters: BatterStats[];
 }
 
 export type GameRuleMode = 'standard' | 'mlbProGame';
@@ -341,6 +398,7 @@ export interface MonteCarloResult {
   gameRules: GameRulesConfig;
   ruleImpact: RuleImpactSummary;
   rankedSummary?: RankedSimulationSummary;
+  headToHeadSummary?: HeadToHeadSummary;
 }
 
 export interface ExperimentSnapshot {
@@ -355,6 +413,10 @@ export interface ExperimentSnapshot {
   seasons: number;
   totalBudgetUsed: number;
   userLineup: BatterConfig[];
+  opponentLineup?: BatterConfig[];
+  opponentTotalBudgetUsed?: number;
+  teamAName?: string;
+  teamBName?: string;
   gameRules?: GameRulesConfig;
   result: MonteCarloResult;
 }
@@ -364,6 +426,10 @@ export interface SimulationWorkerRequest {
   competitionMode?: CompetitionMode;
   rankedConfig?: Partial<RankedModeConfig>;
   userLineup: BatterConfig[];
+  opponentLineup?: BatterConfig[];
+  gamesPerSeason?: number;
+  teamAName?: string;
+  teamBName?: string;
   userTeamId?: string;
   seasons: number;
   seed: number;
