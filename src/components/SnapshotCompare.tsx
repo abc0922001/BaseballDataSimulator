@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react';
-import { GitCompare, Trash2, Upload } from 'lucide-react';
+import { Check, Copy, Download, GitCompare, Trash2, Upload } from 'lucide-react';
+import type { ExportFeedbackState } from '../App.tsx';
 import { formatGameRulesShortLabel } from '../engine/gameRules.ts';
 import { getRankedScaleFactor } from '../engine/rankedMode.ts';
 import type { ExperimentSnapshot, RankedStatScale } from '../engine/types.ts';
@@ -8,15 +9,23 @@ import { EloChart } from './EloChart.tsx';
 interface SnapshotCompareProps {
   snapshots: ExperimentSnapshot[];
   statScale?: RankedStatScale;
+  exportableCount?: number;
+  exportFeedback?: ExportFeedbackState | null;
   onRestoreSnapshot: (snapshot: ExperimentSnapshot) => void;
   onDeleteSnapshot: (id: string) => void;
+  onCopyMarkdown?: () => void;
+  onDownloadMarkdown?: () => void;
 }
 
 export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
   snapshots,
   statScale = 'raw1000',
+  exportableCount = snapshots.length,
+  exportFeedback = null,
   onRestoreSnapshot,
   onDeleteSnapshot,
+  onCopyMarkdown,
+  onDownloadMarkdown,
 }) => {
   const [selectedAId, setSelectedAId] = useState<string>('');
   const [selectedBId, setSelectedBId] = useState<string>('');
@@ -73,9 +82,48 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
             </p>
           </div>
         </div>
-        <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-          已儲存 {snapshots.length} 組實驗快照
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+            已儲存 {snapshots.length} 組實驗快照
+          </span>
+          {exportFeedback && (
+            <span
+              className={`text-[11px] font-medium px-2 py-0.5 rounded ${
+                exportFeedback.type === 'error'
+                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+              }`}
+            >
+              {exportFeedback.message}
+            </span>
+          )}
+          {onCopyMarkdown && (
+            <button
+              type="button"
+              disabled={exportableCount === 0}
+              onClick={onCopyMarkdown}
+              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shadow-xs transition"
+            >
+              {exportFeedback?.type === 'copied' ? (
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              複製全部 (MD)
+            </button>
+          )}
+          {onDownloadMarkdown && (
+            <button
+              type="button"
+              disabled={exportableCount === 0}
+              onClick={onDownloadMarkdown}
+              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shadow-xs transition"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              下載 .md
+            </button>
+          )}
+        </div>
       </div>
 
       {/* All Snapshots Summary Table */}

@@ -55,13 +55,16 @@ BaseballDataSimulator/
 │   │   ├── scheduleGenerator.ts # 30 隊 162 場 MLB 對稱賽程產生器 (2,430 場) 與同步時序
 │   │   ├── seasonSimulator.ts   # 單季 2,430 場結算、四階同戰績比序、OPS+/wRC+/WAR 結算
 │   │   ├── monteCarloRunner.ts  # 30 隊多季 (1~100 季) 蒙地卡羅執行器與統計聚合器
-│   │   └── rankedMode.ts        # 100 隊排名賽引擎 (99 隱藏 Elo 對手、±40 天梯配對、1,000 場 × 100 季)
+│   │   ├── rankedMode.ts        # 100 隊排名賽引擎 (99 隱藏 Elo 對手、±40 天梯配對、1,000 場 × 100 季)
+│   │   └── markdownExport.ts    # AI 分析專用一鍵 Markdown 成績與多快照彙整匯出引擎
+│   ├── utils/
+│   │   └── exportHelpers.ts     # 剪貼簿複製與 .md 檔案下載瀏覽器輔助工具
 │   ├── worker/
 │   │   └── simulation.worker.ts # Web Worker 背景執行緒通訊層 (依 competitionMode 路由模擬)
 │   ├── components/              # React 實驗室前端元件
 │   │   ├── LineupEditor.tsx     # 1~9 棒四維滑桿、棒次對調、理論三圍即時預覽、預算池儀表
 │   │   ├── GameRulesPanel.tsx   # 標準 MLB 規則與 MLB 職業棒球遊戲規則切換與參數微調
-│   │   ├── SimulationControls.tsx # 模擬規模/Seed 設定、Worker 進度條、實驗快照儲存
+│   │   ├── SimulationControls.tsx # 模擬規模/Seed 設定、Worker 進度條、快照儲存與一鍵 MD 匯出
 │   │   ├── EloChart.tsx         # 動態場數 (162/1000 場) SVG Elo 軌跡圖 (±1 SD / 極值 / A-B 疊圖)
 │   │   ├── RankedDistributionChart.tsx # 99 支對手隱藏 Elo (1200-1900) 分佈直方圖與主角落點
 │   │   ├── StandingsView.tsx    # 30 隊模式主角隊英雄卡片、Elo 軌跡與雙聯盟六分區戰績
@@ -72,7 +75,7 @@ BaseballDataSimulator/
 │   ├── main.tsx                 # React 入口點
 │   └── index.css                # Tailwind CSS v4 樣式
 ├── test/
-│   └── engine.test.ts           # Vitest 單元測試與收斂檢核套件 (43 項完整測試)
+│   └── engine.test.ts           # Vitest 單元測試與收斂檢核套件 (48 項完整測試)
 ├── vite.config.ts               # Vite 設定 (含 base: './' 支援 GitHub Pages 子路徑)
 ├── tsconfig.json                # TypeScript 嚴格設定 (erasableSyntaxOnly)
 └── README.md                    # 專案說明與操作指南
@@ -141,7 +144,7 @@ BaseballDataSimulator/
 
 ## 5. 自動化測試驗證清單 (Test Suites & Pass Criteria)
 
-在提交任何程式碼修改前，必須確保 [`test/engine.test.ts`](test/engine.test.ts) 中的 **43 項測試**全數通過（`npm test -- --run`）：
+在提交任何程式碼修改前，必須確保 [`test/engine.test.ts`](test/engine.test.ts) 中的 **48 項測試**全數通過（`npm test -- --run`）：
 
 1. **基準收斂組 (`TC-BASE-01 ~ 06`, 6 項)**：
    - 全 50 模擬 30 季，全聯盟 $\text{AVG} \in [0.248, 0.252]$、$\text{OBP} \in [0.318, 0.322]$、$\text{SLG} \in [0.396, 0.404]$、$\text{OPS} \in [0.715, 0.725]$。
@@ -169,6 +172,8 @@ BaseballDataSimulator/
    - 12 局上限與零平手守恆、12 局下 2 出局保底上壘、領先降溫單調性與落後方免疫、強隊數據壓縮驗證、Seed 重現性、參數邊界正規化。
 8. **100 隊排名賽天梯組 (`TC-RANK-01 ~ 08`, 8 項)**：
    - 99 對手截斷常態分佈邊界、`1500` 開季顯示 Elo 與 `hiddenElo` 收斂（$r \ge 0.97$, $\text{MAE} \le 25$）、主副雙排名完整性、強弱打線單調性、Seed 重現與 99 對手固定性、`mlbProGame` 相容性、`±40 Elo` 天梯配對下中段 80 隊勝率收斂於 `.500`（`[0.44, 0.56]`），以及 `[1650點] 排名賽奪冠最低點數` 配置於預設模式下實測奪得第 1 名。
+9. **Markdown 匯出引擎組 (`TC-EXPORT-01 ~ 05`, 5 項)**：
+   - 空資料與單組報告結構完整性、跨賽制未儲存結果保留與快照參考去重、多組混合規則比較表與 `Δ vs #1` 差異表、`rankedStatScale`（`raw1000` / `per162`）換算與表格字元跳脫，以及未模擬草稿偵測與全榜單輸出選項。
 
 ---
 

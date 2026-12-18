@@ -11,6 +11,10 @@ import {
   cloneGameRules,
   formatGameRulesShortLabel,
 } from './engine/gameRules.ts';
+import {
+  collectExportEntries,
+  generateSimulationMarkdownReport,
+} from './engine/markdownExport.ts';
 import { runMonteCarloSimulation } from './engine/monteCarloRunner.ts';
 import {
   DEFAULT_RANKED_CONFIG,
@@ -35,8 +39,17 @@ import { StandingsView } from './components/StandingsView.tsx';
 import { RankedStandingsView } from './components/RankedStandingsView.tsx';
 import { LeaderboardView } from './components/LeaderboardView.tsx';
 import { SnapshotCompare } from './components/SnapshotCompare.tsx';
+import {
+  buildExportFilename,
+  copyTextToClipboard,
+  downloadMarkdownFile,
+} from './utils/exportHelpers.ts';
 
 type ActiveTab = 'standings' | 'leaderboard' | 'snapshots';
+export type ExportFeedbackState = {
+  type: 'copied' | 'downloaded' | 'error';
+  message: string;
+};
 
 const TAB_ORDER: readonly ActiveTab[] = ['standings', 'leaderboard', 'snapshots'];
 
@@ -84,6 +97,8 @@ export const App: React.FC = () => {
   const [rankedResult, setRankedResult] = useState<MonteCarloResult | null>(null);
   const [snapshots, setSnapshots] = useState<ExperimentSnapshot[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>('standings');
+  const [exportFeedback, setExportFeedback] = useState<ExportFeedbackState | null>(null);
+  const exportTimerRef = useRef<number | null>(null);
 
   const effectiveSeasons =
     competitionMode === 'ranked100' ? DEFAULT_RANKED_SEASONS : mlbSeasons;
@@ -388,6 +403,67 @@ export const App: React.FC = () => {
     setSnapshots((prev) => prev.filter((s) => s.id !== id));
   };
 
+  useEffect(() => {
+    return () => {
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showExportFeedback = (feedback: ExportFeedbackState) => {
+    setExportFeedback(feedback);
+    if (exportTimerRef.current !== null) {
+      window.clearTimeout(exportTimerRef.current);
+    }
+    exportTimerRef.current = window.setTimeout(() => {
+      setExportFeedback(null);
+      exportTimerRef.current = null;
+    }, 3500);
+  };
+
+  const exportInput = {
+    competitionMode,
+    rankedStatScale,
+    currentMode: mode,
+    lockSinglePlayer200,
+    currentLineup: lineup,
+    rankedResult,
+    mlbResult,
+    snapshots,
+  };
+
+  const exportableCount = collectExportEntries(exportInput).length;
+
+  const handleCopyMarkdown = async () => {
+    const out = generateSimulationMarkdownReport(exportInput);
+    if (out.entryCount === 0) return;
+    const sizeKB = (new Blob([out.markdown]).size / 1024).toFixed(1);
+    const ok = await copyTextToClipboard(out.markdown);
+    if (ok) {
+      showExportFeedback({
+        type: 'copied',
+        message: `已複製 Markdown（共 ${out.entryCount} 組 · ${sizeKB} KB）`,
+      });
+    } else {
+      showExportFeedback({
+        type: 'error',
+        message: '剪貼簿寫入失敗，請改用「下載 .md」匯出',
+      });
+    }
+  };
+
+  const handleDownloadMarkdown = () => {
+    const out = generateSimulationMarkdownReport(exportInput);
+    if (out.entryCount === 0) return;
+    const sizeKB = (new Blob([out.markdown]).size / 1024).toFixed(1);
+    downloadMarkdownFile(out.markdown, buildExportFilename());
+    showExportFeedback({
+      type: 'downloaded',
+      message: `已下載 .md（共 ${out.entryCount} 組 · ${sizeKB} KB）`,
+    });
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex flex-col transition-colors duration-200">
       {/* Top Navbar */}
@@ -529,11 +605,15 @@ export const App: React.FC = () => {
           lastElapsedMs={result ? result.elapsedMs : null}
           canRunSimulation={canRunSimulation}
           hasResult={result !== null}
+          exportableCount={exportableCount}
+          exportFeedback={exportFeedback}
           onChangeSeasons={setMlbSeasons}
           onChangeSeed={setSeed}
           onToggleRandomSeed={setUseRandomSeed}
           onRunSimulation={handleRunClick}
           onSaveSnapshot={handleSaveSnapshot}
+          onCopyMarkdown={handleCopyMarkdown}
+          onDownloadMarkdown={handleDownloadMarkdown}
         />
 
         {/* Navigation Tabs for Results */}
@@ -715,8 +795,12 @@ export const App: React.FC = () => {
             <SnapshotCompare
               snapshots={snapshots}
               statScale={rankedStatScale}
+              exportableCount={exportableCount}
+              exportFeedback={exportFeedback}
               onRestoreSnapshot={handleRestoreSnapshot}
               onDeleteSnapshot={handleDeleteSnapshot}
+              onCopyMarkdown={handleCopyMarkdown}
+              onDownloadMarkdown={handleDownloadMarkdown}
             />
           </div>
         </div>

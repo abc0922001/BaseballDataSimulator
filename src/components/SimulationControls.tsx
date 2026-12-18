@@ -1,13 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  Check,
+  Copy,
   Dices,
+  Download,
+  FileText,
   Hash,
   Loader2,
   Play,
   Timer,
 } from 'lucide-react';
 
+import type { ExportFeedbackState } from '../App.tsx';
 import type { CompetitionMode } from '../engine/types.ts';
 
 interface SimulationControlsProps {
@@ -21,11 +26,15 @@ interface SimulationControlsProps {
   lastElapsedMs: number | null;
   canRunSimulation: boolean;
   hasResult: boolean;
+  exportableCount?: number;
+  exportFeedback?: ExportFeedbackState | null;
   onChangeSeasons: (seasons: number) => void;
   onChangeSeed: (seed: number) => void;
   onToggleRandomSeed: (useRandom: boolean) => void;
   onRunSimulation: () => void;
   onSaveSnapshot: (snapshotName: string) => void;
+  onCopyMarkdown?: () => void;
+  onDownloadMarkdown?: () => void;
 }
 
 const SEASON_OPTIONS = [1, 10, 30, 50, 100] as const;
@@ -41,11 +50,15 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   lastElapsedMs,
   canRunSimulation,
   hasResult,
+  exportableCount = 0,
+  exportFeedback = null,
   onChangeSeasons,
   onChangeSeed,
   onToggleRandomSeed,
   onRunSimulation,
   onSaveSnapshot,
+  onCopyMarkdown,
+  onDownloadMarkdown,
 }) => {
   const [snapshotName, setSnapshotName] = useState('');
   const [completionStatus, setCompletionStatus] = useState('');
@@ -197,7 +210,61 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
       <p role="status" className="visually-hidden">
         {completionStatus}
+        {exportFeedback ? ` ${exportFeedback.message}` : ''}
       </p>
+
+      {/* One-click Markdown Export Bar for AI Analysis */}
+      {(onCopyMarkdown || onDownloadMarkdown) && (
+        <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+            <FileText className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" aria-hidden="true" />
+            <span>一鍵匯出全部模擬成績與快照（Markdown，適合貼給 AI 分析）</span>
+            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+              共 {exportableCount} 組
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {exportFeedback && (
+              <span
+                className={`text-xs font-medium px-2.5 py-1 rounded-md ${
+                  exportFeedback.type === 'error'
+                    ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                }`}
+              >
+                {exportFeedback.message}
+              </span>
+            )}
+            {onCopyMarkdown && (
+              <button
+                type="button"
+                disabled={isRunning || exportableCount === 0}
+                onClick={onCopyMarkdown}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition"
+              >
+                {exportFeedback?.type === 'copied' ? (
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                複製全部成績 (MD)
+              </button>
+            )}
+            {onDownloadMarkdown && (
+              <button
+                type="button"
+                disabled={isRunning || exportableCount === 0}
+                onClick={onDownloadMarkdown}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                下載 .md
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Live Progress Bar when running */}
       {isRunning && (

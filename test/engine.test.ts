@@ -40,7 +40,14 @@ import {
   createEmptyCountingStats,
   simulateGame,
 } from '../src/engine/gameSimulator.ts';
+import {
+  collectExportEntries,
+  escapeMarkdownCell,
+  generateSimulationMarkdownReport,
+  hasUnsimulatedEditorDraft,
+} from '../src/engine/markdownExport.ts';
 import { runMonteCarloSimulation } from '../src/engine/monteCarloRunner.ts';
+import type { ExperimentSnapshot } from '../src/engine/types.ts';
 import {
   DEFAULT_RANKED_CONFIG,
   generateRankedOpponents,
@@ -1326,5 +1333,218 @@ describe('1.7 Ranked 100-Team Ladder Mode Suite (TC-RANK-01 ~ 08)', () => {
     expect(res.rankedSummary!.userTeam.avgElo).toBeGreaterThan(
       res.rankedSummary!.standings[1].avgElo
     );
+  });
+});
+
+describe('1.8 Markdown Export Suite (TC-EXPORT-01 ~ 05)', () => {
+  const rankedSnapRes = runRankedSimulation({
+    userLineup: createBaselineLineup(),
+    seasons: 2,
+    seed: 2026,
+    gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+  });
+
+  const rankedTacticalRes = runRankedSimulation({
+    userLineup: createTacticalHaloLineup(),
+    seasons: 2,
+    seed: 2026,
+    gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+  });
+
+  const mlbUnsavedRes = runMonteCarloSimulation({
+    userLineup: createModernBaseballLineup(),
+    seasons: 2,
+    seed: 3030,
+    gameRules: DEFAULT_STANDARD_RULES,
+  });
+
+  const makeSnapshot = (
+    id: string,
+    name: string,
+    mode: 'free' | 'budget',
+    res: typeof rankedSnapRes,
+    lineup = createBaselineLineup()
+  ): ExperimentSnapshot => ({
+    id,
+    name,
+    createdAt: '2026-12-18T12:00:00.000Z',
+    mode,
+    competitionMode: res.competitionMode ?? 'mlb30',
+    gamesPerSeason: res.gamesPerSeason ?? 162,
+    lockSinglePlayer200: false,
+    seed: res.seed,
+    seasons: res.seasons,
+    totalBudgetUsed: calculateLineupTotalCost(lineup),
+    userLineup: lineup,
+    gameRules: res.gameRules,
+    result: res,
+  });
+
+  it('TC-EXPORT-01: Handles empty input and produces complete AI-ready Markdown for a single run', () => {
+    const emptyOut = generateSimulationMarkdownReport({
+      competitionMode: 'ranked100',
+      rankedStatScale: 'raw1000',
+      currentMode: 'free',
+      lockSinglePlayer200: false,
+      currentLineup: createBaselineLineup(),
+      rankedResult: null,
+      mlbResult: null,
+      snapshots: [],
+      exportedAt: new Date('2026-12-18T12:00:00.000Z'),
+    });
+    expect(emptyOut.entryCount).toBe(0);
+    expect(emptyOut.markdown).toContain('目前尚無任何已完成的模擬結果或實驗快照');
+
+    const singleOut = generateSimulationMarkdownReport({
+      competitionMode: 'ranked100',
+      rankedStatScale: 'raw1000',
+      currentMode: 'free',
+      lockSinglePlayer200: false,
+      currentLineup: createBaselineLineup(),
+      rankedResult: rankedSnapRes,
+      mlbResult: null,
+      snapshots: [],
+      exportedAt: new Date('2026-12-18T12:00:00.000Z'),
+    });
+
+    expect(singleOut.entryCount).toBe(1);
+    expect(singleOut.unsavedRunCount).toBe(1);
+    expect(singleOut.snapshotCount).toBe(0);
+    expect(singleOut.hasUnsimulatedDraft).toBe(false);
+    expect(singleOut.markdown).toContain('## 1. 模擬器規則與數學模型背景');
+    expect(singleOut.markdown).toContain('## 2. 跨實驗總覽比較表');
+    expect(singleOut.markdown).toContain('## 3. 各組實驗詳細數據');
+    expect(singleOut.markdown).toContain('#### 主角隊 1～9 棒配點與打者數據');
+    expect(singleOut.markdown).toContain('| #1 |');
+    expect(singleOut.markdown).toContain('| #9 |');
+    expect(singleOut.markdown).toContain('#### Elo 軌跡關鍵節點');
+    expect(singleOut.markdown).toContain('#### 競爭排名上下文');
+    expect(singleOut.markdown).not.toContain('相對於基準組 (#1) 之差異變化');
+  });
+
+  it('TC-EXPORT-02: Deduplicates active result already saved in snapshots while retaining unsaved cross-mode results', () => {
+    const snap1 = makeSnapshot('s1', '基準全 50 對照組', 'free', rankedSnapRes);
+
+    const entries = collectExportEntries({
+      competitionMode: 'ranked100',
+      rankedStatScale: 'raw1000',
+      currentMode: 'free',
+      lockSinglePlayer200: false,
+      currentLineup: createBaselineLineup(),
+      rankedResult: rankedSnapRes,
+      mlbResult: mlbUnsavedRes,
+      snapshots: [snap1],
+    });
+
+    expect(entries.length).toBe(2);
+    expect(entries[0].source).toBe('current');
+    expect(entries[0].competitionMode).toBe('mlb30');
+    expect(entries[0].isActiveDisplay).toBe(false);
+    expect(entries[1].source).toBe('snapshot');
+    expect(entries[1].id).toBe('s1');
+    expect(entries[1].isActiveDisplay).toBe(true);
+  });
+
+  it('TC-EXPORT-03: Renders multi-snapshot cross-mode overview, delta table, and mlbProGame ruleImpact', () => {
+    const snap1 = makeSnapshot('s1', '基準全 50 (100隊)', 'free', rankedSnapRes);
+    const snap2 = makeSnapshot(
+      's2',
+      '戰術光環打線 (100隊)',
+      'budget',
+      rankedTacticalRes,
+      createTacticalHaloLineup()
+    );
+    const snap3 = makeSnapshot(
+      's3',
+      '現代棒球打線 (30隊)',
+      'budget',
+      mlbUnsavedRes,
+      createModernBaseballLineup()
+    );
+
+    const out = generateSimulationMarkdownReport({
+      competitionMode: 'ranked100',
+      rankedStatScale: 'raw1000',
+      currentMode: 'budget',
+      lockSinglePlayer200: false,
+      currentLineup: createTacticalHaloLineup(),
+      rankedResult: rankedTacticalRes,
+      mlbResult: mlbUnsavedRes,
+      snapshots: [snap1, snap2, snap3],
+    });
+
+    expect(out.entryCount).toBe(3);
+    expect(out.snapshotCount).toBe(3);
+    expect(out.unsavedRunCount).toBe(0);
+    expect(out.markdown).toContain('相對於基準組 (#1: 基準全 50 (100隊)) 之差異變化 (Δ vs #1)');
+    expect(out.markdown).toContain('遊戲規則影響觀測 (每季平均)');
+    expect(out.markdown).toContain('跨賽制比較');
+    expect(out.markdown).toContain('戰術光環打線 (100隊)');
+    expect(out.markdown).toContain('現代棒球打線 (30隊)');
+  });
+
+  it('TC-EXPORT-04: Respects rankedStatScale (raw1000 vs per162) and escapes Markdown table characters', () => {
+    expect(escapeMarkdownCell('實驗 A | B\n第二行')).toBe('實驗 A \\| B 第二行');
+
+    const snapSpecial = makeSnapshot(
+      's-pipe',
+      '測試 | 分隔\n換行名稱',
+      'free',
+      rankedSnapRes
+    );
+
+    const rawOut = generateSimulationMarkdownReport({
+      competitionMode: 'ranked100',
+      rankedStatScale: 'raw1000',
+      currentMode: 'free',
+      lockSinglePlayer200: false,
+      currentLineup: createBaselineLineup(),
+      rankedResult: rankedSnapRes,
+      mlbResult: null,
+      snapshots: [snapSpecial],
+    });
+
+    const per162Out = generateSimulationMarkdownReport({
+      competitionMode: 'ranked100',
+      rankedStatScale: 'per162',
+      currentMode: 'free',
+      lockSinglePlayer200: false,
+      currentLineup: createBaselineLineup(),
+      rankedResult: rankedSnapRes,
+      mlbResult: null,
+      snapshots: [snapSpecial],
+    });
+
+    expect(rawOut.markdown).toContain('測試 \\| 分隔 換行名稱');
+    expect(rawOut.markdown).toContain('1,000 場原始尺度 (係數 1.000)');
+    expect(per162Out.markdown).toContain('換算 162 場 MLB 單季尺度 (係數 0.162)');
+
+    const slot1PA = rankedSnapRes.userBatters.find((b) => b.slot === 1)!.pa;
+    expect(rawOut.markdown).toContain(`| ${slot1PA.toFixed(0)} |`);
+    expect(per162Out.markdown).toContain(`| ${(slot1PA * 0.162).toFixed(0)} |`);
+  });
+
+  it('TC-EXPORT-05: Detects unsimulated editor draft and supports includeFullStandings option', () => {
+    const draftLineup = createMinCostRank1Lineup();
+    expect(hasUnsimulatedEditorDraft(draftLineup, rankedSnapRes)).toBe(true);
+    expect(hasUnsimulatedEditorDraft(createBaselineLineup(), rankedSnapRes)).toBe(false);
+
+    const fullOut = generateSimulationMarkdownReport({
+      competitionMode: 'ranked100',
+      rankedStatScale: 'raw1000',
+      currentMode: 'free',
+      lockSinglePlayer200: false,
+      currentLineup: draftLineup,
+      rankedResult: rankedSnapRes,
+      mlbResult: null,
+      snapshots: [],
+      includeFullStandings: true,
+    });
+
+    expect(fullOut.hasUnsimulatedDraft).toBe(true);
+    expect(fullOut.markdown).toContain('## 4. 目前編輯器未模擬草稿（尚未執行模擬）');
+    expect(fullOut.markdown).toContain('**草稿總點數**: 1650 點');
+    expect(fullOut.markdown).toContain('競爭排名上下文（全部 100 隊）');
+    expect(fullOut.markdown).toContain('| #100 |');
   });
 });
