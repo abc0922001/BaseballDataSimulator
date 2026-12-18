@@ -50,7 +50,7 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
   lineup,
   mode,
   lockSinglePlayer200,
-  competitionMode = 'mlb30',
+  competitionMode = 'ranked100',
   onChangeLineup,
   onChangeMode,
   onChangeLock200,

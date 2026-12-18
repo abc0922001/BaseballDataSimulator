@@ -6,6 +6,7 @@ import {
   validateLineupBudget,
 } from './engine/constants.ts';
 import {
+  DEFAULT_MLB_PRO_GAME_RULES,
   DEFAULT_STANDARD_RULES,
   cloneGameRules,
   formatGameRulesShortLabel,
@@ -61,14 +62,14 @@ export const App: React.FC = () => {
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(() => readSystemTheme());
   const theme: 'light' | 'dark' = themeOverride ?? systemTheme;
 
-  const [competitionMode, setCompetitionMode] = useState<CompetitionMode>('mlb30');
+  const [competitionMode, setCompetitionMode] = useState<CompetitionMode>('ranked100');
   const [rankedStatScale, setRankedStatScale] = useState<RankedStatScale>('raw1000');
 
   const [lineup, setLineup] = useState<BatterConfig[]>(() => createBaselineLineup());
   const [mode, setMode] = useState<ExperimentMode>('free');
   const [lockSinglePlayer200, setLockSinglePlayer200] = useState<boolean>(false);
   const [gameRules, setGameRules] = useState<GameRulesConfig>(() =>
-    cloneGameRules(DEFAULT_STANDARD_RULES)
+    cloneGameRules(DEFAULT_MLB_PRO_GAME_RULES)
   );
   const [mlbSeasons, setMlbSeasons] = useState<number>(30);
   const [seed, setSeed] = useState<number>(2026);
@@ -77,7 +78,7 @@ export const App: React.FC = () => {
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [progress, setProgress] = useState<{ completed: number; total: number }>({
     completed: 0,
-    total: 30,
+    total: DEFAULT_RANKED_SEASONS,
   });
   const [mlbResult, setMlbResult] = useState<MonteCarloResult | null>(null);
   const [rankedResult, setRankedResult] = useState<MonteCarloResult | null>(null);
@@ -198,7 +199,8 @@ export const App: React.FC = () => {
     targetLineup: BatterConfig[],
     targetSeasons: number,
     targetSeed: number,
-    targetRules: GameRulesConfig
+    targetRules: GameRulesConfig,
+    onComplete?: (res: MonteCarloResult) => void
   ) => {
     setIsRunning(true);
     setProgress({ completed: 0, total: targetSeasons });
@@ -226,6 +228,7 @@ export const App: React.FC = () => {
           } else {
             setMlbResult(msg.result);
           }
+          onComplete?.(msg.result);
           setIsRunning(false);
           worker.terminate();
           workerRef.current = null;
@@ -270,42 +273,51 @@ export const App: React.FC = () => {
       } else {
         setMlbResult(res);
       }
+      onComplete?.(res);
       setIsRunning(false);
     }
   };
 
   useEffect(() => {
+    let cancelled = false;
     const initialBaseline = createBaselineLineup();
-    const res = runMonteCarloSimulation({
-      userLineup: initialBaseline,
-      seasons: 10,
-      seed: 2026,
-    });
-    setMlbResult(res);
-    setSnapshots([
-      {
-        id: 'snap-baseline-init',
-        name: '基準全 50 對照組 (10季)',
-        createdAt: new Date().toISOString(),
-        mode: 'free',
-        competitionMode: 'mlb30',
-        gamesPerSeason: 162,
-        lockSinglePlayer200: false,
-        seed: 2026,
-        seasons: 10,
-        totalBudgetUsed: 1800,
-        userLineup: initialBaseline.map((b) => ({
-          ...b,
-          attributes: { ...b.attributes },
-        })),
-        gameRules: cloneGameRules(DEFAULT_STANDARD_RULES),
-        result: res,
-      },
-    ]);
+    const initialRules = cloneGameRules(DEFAULT_MLB_PRO_GAME_RULES);
+
+    executeSimulation(
+      'ranked100',
+      initialBaseline,
+      DEFAULT_RANKED_SEASONS,
+      2026,
+      initialRules,
+      (res) => {
+        if (cancelled) return;
+        const initSnap: ExperimentSnapshot = {
+          id: 'snap-baseline-init',
+          name: '基準全 50 對照組 (100隊排名賽 · 遊戲規則 · 100季)',
+          createdAt: new Date().toISOString(),
+          mode: 'free',
+          competitionMode: 'ranked100',
+          gamesPerSeason: DEFAULT_RANKED_CONFIG.gamesPerSeason,
+          lockSinglePlayer200: false,
+          seed: 2026,
+          seasons: DEFAULT_RANKED_SEASONS,
+          totalBudgetUsed: 1800,
+          userLineup: initialBaseline.map((b) => ({
+            ...b,
+            attributes: { ...b.attributes },
+          })),
+          gameRules: cloneGameRules(initialRules),
+          result: res,
+        };
+        setSnapshots((prev) => (prev.length === 0 ? [initSnap] : prev));
+      }
+    );
 
     return () => {
+      cancelled = true;
       if (workerRef.current) {
         workerRef.current.terminate();
+        workerRef.current = null;
       }
     };
   }, []);
@@ -618,7 +630,9 @@ export const App: React.FC = () => {
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center shadow-xs dark:shadow-lg space-y-3">
                   <Trophy className="w-10 h-10 text-indigo-500 mx-auto" aria-hidden="true" />
                   <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                    尚未執行 100 隊排名賽模擬
+                    {isRunning
+                      ? `正在背景執行 100 隊排名賽模擬 (${progress.completed}/${progress.total} 季)...`
+                      : '尚未執行 100 隊排名賽模擬'}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
                     將準備 99 支隱藏 Elo 呈常態分佈於 1200–1900（μ=1500, σ=130）的對手與您的主角隊（無隱藏 Elo），全聯盟開季顯示 Elo 統一為 1500，依目前顯示 Elo 相近配對（±40 天梯排位制）進行 100 季 × 每季 1,000 場對戰，並可切換換算 162 場 MLB 單季成績。
@@ -629,12 +643,32 @@ export const App: React.FC = () => {
                     onClick={handleRunClick}
                     className="px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer shadow-sm"
                   >
-                    立即啟動 100 季排名賽模擬
+                    {isRunning ? '背景模擬運算中...' : '立即啟動 100 季排名賽模擬'}
                   </button>
                 </div>
               )
+            ) : result ? (
+              <StandingsView result={result} />
             ) : (
-              result && <StandingsView result={result} />
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center shadow-xs dark:shadow-lg space-y-3">
+                <Activity className="w-10 h-10 text-blue-500 mx-auto" aria-hidden="true" />
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {isRunning
+                    ? `正在背景執行 30 隊 MLB 聯盟賽模擬 (${progress.completed}/${progress.total} 季)...`
+                    : '尚未執行 30 隊 MLB 聯盟賽模擬'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
+                  主角隊將與 29 支全能力 50 基準對照組球隊進行每季 162 場（全聯盟 2,430 場）例行賽，結算分區冠軍、外卡席次與完整賽伯計量學進階數據。
+                </p>
+                <button
+                  type="button"
+                  disabled={!canRunSimulation || isRunning}
+                  onClick={handleRunClick}
+                  className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer shadow-sm"
+                >
+                  {isRunning ? '背景模擬運算中...' : `立即啟動 ${mlbSeasons} 季蒙地卡羅模擬`}
+                </button>
+              </div>
             )}
           </div>
 
@@ -649,12 +683,21 @@ export const App: React.FC = () => {
               ? ({ hidden: 'until-found' } as unknown as React.HTMLAttributes<HTMLDivElement>)
               : {})}
           >
-            {result && (
+            {result ? (
               <LeaderboardView
                 result={result}
                 statScale={rankedStatScale}
                 onChangeStatScale={setRankedStatScale}
               />
+            ) : (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center shadow-xs dark:shadow-lg space-y-2">
+                <BarChart2 className="w-9 h-9 text-slate-400 mx-auto" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isRunning
+                    ? `正在模擬中 (${progress.completed}/${progress.total} 季)，完成後將顯示打者排行榜`
+                    : '尚未產生模擬數據，請先啟動模擬'}
+                </h3>
+              </div>
             )}
           </div>
 

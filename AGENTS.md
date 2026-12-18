@@ -124,8 +124,9 @@ BaseballDataSimulator/
 - **MOV 勝分差倍率與自相關阻尼**：$\text{MOV} = \frac{(\lvert \Delta R \rvert + 3)^{0.8}}{\max(2.0,\ 4.5 + 0.004 \times \Delta\text{Elo}_{\text{winner}})}$。
 
 ### 4.7 MLB 職業棒球遊戲規則引擎（`gameRules.ts`）
-- **領先降溫（Blowout Cooling）**：僅對領先方生效，落後方維持 `100%` 火力；預設領先 $\ge 8$ 分（`startLead`）開始線性遞減降溫、$\ge 10$ 分（`fullLead`）降至殘留火力 `15%`（`minOffenseMultiplier = 0.15`）並停用盜壘。
+- **領先降溫（Blowout Cooling）**：僅對領先方生效，落後方維持 `100%` 火力；預設領先 $\ge 8$ 分（`startLead`）開始線性遞減降溫、$\ge 10$ 分（`fullLead`）降至殘留火力 `5%`（`minOffenseMultiplier = 0.05`）並停用盜壘。
 - **12 局決勝（12th-Inning Decider）**：預設延長賽上限 `12` 局（`maxInnings = 12`），第 12 局進攻倍率 `1.5x`，12 局下 2 出局平手時觸發保底上壘（`resolveGuaranteedOnBasePA`）確保 100% 無平手結束。
+- **前端預設啟動配置**：介面預設進入 `100 隊排名賽模式（ranked100）` + `自由變因實驗（free）` + `MLB 職業棒球遊戲規則（mlbProGame）`（`5%` 殘留火力）；引擎層省略 `gameRules` 參數時仍維持 `standard` 以確保基準收斂測試相容性。
 
 ### 4.8 100 隊排名賽模式與天梯配對（`rankedMode.ts`）
 - **雙 Elo 設計**：

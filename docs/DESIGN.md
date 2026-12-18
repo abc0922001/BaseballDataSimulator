@@ -51,7 +51,7 @@
    - 僅當進攻方領先分差 $\Delta_{\text{lead}} \ge \text{startLead}$（預設 `8`）時觸發；落後方維持 `1.00x` 正常火力。
    - 降溫乘數公式（於 $\text{startLead} \le \Delta_{\text{lead}} < \text{fullLead}$ 採加速衰減曲線）：
      $$M_{\text{cool}}(\Delta_{\text{lead}}) = 1 - (1 - M_{\text{floor}}) \cdot t^{0.65}, \quad t = \frac{\Delta_{\text{lead}} - (\text{startLead} - 1)}{\max(1,\; \text{fullLead} - (\text{startLead} - 1))}$$
-     當 $\Delta_{\text{lead}} \ge \text{fullLead}$（預設 `10`）時鎖定於 $M_{\text{floor}}$（預設 `0.15`，即降溫 `-85%`），同步壓縮 $P(\text{BB})$、$P(\text{Hit} \mid \text{AB})$ 與 $P(\text{HR} \mid \text{Hit})$，並可選擇停用領先方盜壘。
+     當 $\Delta_{\text{lead}} \ge \text{fullLead}$（預設 `10`）時鎖定於 $M_{\text{floor}}$（預設 `0.05`，即降溫 `-95%`），同步壓縮 $P(\text{BB})$、$P(\text{Hit} \mid \text{AB})$ 與 $P(\text{HR} \mid \text{Hit})$，並可選擇停用領先方盜壘。
 
 ### 2.4 分區冠軍、外卡與同戰績比序 (Standings & Tiebreakers)
 - 每季例行賽結束後（**不進行季後賽淘汰賽**），各聯盟獨立結算：

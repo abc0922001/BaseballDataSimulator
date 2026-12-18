@@ -11,7 +11,7 @@ import type {
 export const DEFAULT_BLOWOUT_COOLING: BlowoutCoolingConfig = {
   startLead: 8,
   fullLead: 10,
-  minOffenseMultiplier: 0.15,
+  minOffenseMultiplier: 0.05,
   disableStealsWhenCooling: true,
 };
 

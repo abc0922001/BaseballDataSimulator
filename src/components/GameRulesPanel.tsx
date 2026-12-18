@@ -49,7 +49,7 @@ export const GameRulesPanel: React.FC<GameRulesPanelProps> = ({
   };
 
   const handleFloorPctChange = (rawPct: number) => {
-    const pct = Math.max(5, Math.min(50, Math.round(rawPct || 15)));
+    const pct = Math.max(5, Math.min(50, Math.round(rawPct || 5)));
     const next = cloneGameRules(gameRules);
     next.blowoutCooling.minOffenseMultiplier = pct / 100;
     onChangeGameRules(next);
@@ -136,7 +136,7 @@ export const GameRulesPanel: React.FC<GameRulesPanelProps> = ({
               </span>
               <span className="px-2.5 py-1 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 font-medium inline-flex items-center gap-1">
                 <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-                全聯盟 30 隊一體適用 · 僅領先方降溫，落後方維持 100% 火力
+                全聯盟所有球隊一體適用 · 僅領先方降溫，落後方維持 100% 火力
               </span>
             </div>
 
@@ -255,7 +255,7 @@ export const GameRulesPanel: React.FC<GameRulesPanelProps> = ({
                 className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-lg cursor-pointer accent-rose-500 disabled:opacity-50"
               />
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
-                預設 15%；基準 50 打者上壘率降至 ~.051
+                預設 5%；基準 50 打者上壘率降至 ~.020
               </div>
             </div>
 

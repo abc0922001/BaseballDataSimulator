@@ -17,6 +17,7 @@ import {
   computeMovMultiplier,
 } from '../src/engine/elo.ts';
 import {
+  DEFAULT_BLOWOUT_COOLING,
   DEFAULT_MLB_PRO_GAME_RULES,
   DEFAULT_STANDARD_RULES,
   applyOffenseMultiplierToPAProbabilities,
@@ -782,6 +783,8 @@ describe('1.6 MLB Pro Baseball Game Rules Suite (TC-GAME-01 ~ 06)', () => {
   });
 
   it('TC-GAME-03: Blowout cooling curve monotonicity, trailing-team immunity, and steal suppression', () => {
+    expect(DEFAULT_BLOWOUT_COOLING.minOffenseMultiplier).toBe(0.05);
+    expect(DEFAULT_MLB_PRO_GAME_RULES.blowoutCooling.minOffenseMultiplier).toBe(0.05);
     const cfg = DEFAULT_MLB_PRO_GAME_RULES.blowoutCooling;
 
     expect(computeBlowoutOffenseMultiplier(-10, cfg)).toBe(1.0);
