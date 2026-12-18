@@ -165,6 +165,82 @@ export function createModernBaseballLineup(teamId = 'AL-E-1'): BatterConfig[] {
   }));
 }
 
+/**
+ * 全 100 對照組 (All-100 Extreme Benchmark, Total = 4,320 pts, 480 pts/player).
+ */
+export function createAll100Lineup(teamId = 'AL-E-1'): BatterConfig[] {
+  return createBaselineLineup(teamId, true).map((b, i) => ({
+    ...b,
+    name: `全 100 打者 #${i + 1}`,
+    attributes: { contact: 100, power: 100, speed: 100, eye: 100 },
+  }));
+}
+
+/**
+ * 全 0 對照組 (All-0 Extreme Floor Benchmark, Total = 0 pts).
+ */
+export function createAll0Lineup(teamId = 'AL-E-1'): BatterConfig[] {
+  return createBaselineLineup(teamId, true).map((b, i) => ({
+    ...b,
+    name: `全 0 打者 #${i + 1}`,
+    attributes: { contact: 0, power: 0, speed: 0, eye: 0 },
+  }));
+}
+
+/**
+ * [1650點] 排名賽奪冠最低點數配置 (Total = 1,650 pts, max 200 pts/player):
+ * 優先取滿 1:1 效率甜區 (Contact 80 + Eye 80)，再將 2x 選球投資集中於 1~6 棒創造高 OBP 串聯。
+ */
+export function createMinCostRank1Lineup(teamId = 'AL-E-1'): BatterConfig[] {
+  const base = createBaselineLineup(teamId, true);
+  const configs: readonly { name: string; eye: number }[] = [
+    { name: '1棒 極致選球核心', eye: 100 },
+    { name: '2棒 極致選球核心', eye: 100 },
+    { name: '3棒 極致選球核心', eye: 100 },
+    { name: '4棒 極致選球核心', eye: 100 },
+    { name: '5棒 極致選球核心', eye: 100 },
+    { name: '6棒 省點上壘延伸', eye: 85 },
+    { name: '7棒 1:1 效率串聯', eye: 80 },
+    { name: '8棒 1:1 效率串聯', eye: 80 },
+    { name: '9棒 1:1 效率串聯', eye: 80 },
+  ];
+  return base.map((b, i) => ({
+    ...b,
+    name: configs[i].name,
+    attributes: {
+      contact: 80,
+      power: 0,
+      speed: 0,
+      eye: configs[i].eye,
+    },
+  }));
+}
+
+/**
+ * [1800點] 實戰戰術打線 (光環捕手) (Total = 1,800 pts):
+ * 1棒 造局盜壘 -> 2棒 高上壘破精神 -> 3棒 快腿防雙殺 -> 4棒 絕對清壘核心 -> 5棒 第二重砲清壘
+ * -> 6棒 後段得分引擎 -> 7棒 後段串聯 -> 8棒 光環捕手位 (50點) -> 9棒 第二開路先鋒
+ */
+export function createTacticalHaloLineup(teamId = 'AL-E-1'): BatterConfig[] {
+  const base = createBaselineLineup(teamId, true);
+  const configs: readonly { name: string; attrs: PlayerAttributes }[] = [
+    { name: '1棒 造局盜壘', attrs: { contact: 60, power: 15, speed: 80, eye: 75 } },      // 230
+    { name: '2棒 高上壘破精神', attrs: { contact: 65, power: 40, speed: 30, eye: 85 } },  // 225
+    { name: '3棒 快腿防雙殺', attrs: { contact: 70, power: 45, speed: 75, eye: 55 } },    // 245
+    { name: '4棒 絕對清壘核心', attrs: { contact: 75, power: 85, speed: 20, eye: 70 } },  // 255
+    { name: '5棒 第二重砲清壘', attrs: { contact: 65, power: 80, speed: 20, eye: 60 } },  // 225
+    { name: '6棒 後段得分引擎', attrs: { contact: 60, power: 55, speed: 50, eye: 55 } },  // 220
+    { name: '7棒 後段串聯', attrs: { contact: 55, power: 25, speed: 40, eye: 45 } },      // 165
+    { name: '8棒 光環捕手位', attrs: { contact: 20, power: 0, speed: 10, eye: 20 } },    // 50
+    { name: '9棒 第二開路先鋒', attrs: { contact: 55, power: 5, speed: 70, eye: 55 } },   // 185
+  ];
+  return base.map((b, i) => ({
+    ...b,
+    name: configs[i].name,
+    attributes: { ...configs[i].attrs },
+  }));
+}
+
 export interface TeamSeedMeta {
   id: string;
   name: string;

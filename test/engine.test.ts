@@ -5,9 +5,13 @@ import {
   calculateAttributeCost,
   calculateLineupTotalCost,
   calculatePlayerCost,
+  createAll0Lineup,
+  createAll100Lineup,
   createBaselineLineup,
   createLeagueTeams,
+  createMinCostRank1Lineup,
   createModernBaseballLineup,
+  createTacticalHaloLineup,
   validateLineupBudget,
 } from '../src/engine/constants.ts';
 import {
@@ -434,7 +438,7 @@ describe('1.3 Baseball Rules & Blind Spot Protection Suite (TC-RULE-01 ~ 06)', (
   });
 });
 
-describe('1.4 1,800-Point Budget & Progressive Cost Suite (TC-COST-01 ~ 03)', () => {
+describe('1.4 1,800-Point Budget & Progressive Cost Suite (TC-COST-01 ~ 06)', () => {
   it('TC-COST-01: Baseline all-50 team costs exactly 1,800 points (200 per player)', () => {
     expect(calculateAttributeCost(50)).toBe(50);
     const baseline = createBaselineLineup();
@@ -526,6 +530,91 @@ describe('1.4 1,800-Point Budget & Progressive Cost Suite (TC-COST-01 ~ 03)', ()
     expect(slashes[8].obp).toBeGreaterThan(slashes[7].obp);
     expect(modern[8].attributes.speed).toBeGreaterThan(modern[6].attributes.speed);
     expect(modern[8].attributes.speed).toBeGreaterThan(modern[7].attributes.speed);
+  });
+
+  it('TC-COST-05: All-100 (4,320 pts) and All-0 (0 pts) extreme benchmark lineups', () => {
+    const all100 = createAll100Lineup();
+    const all0 = createAll0Lineup();
+
+    expect(all100.length).toBe(9);
+    expect(all0.length).toBe(9);
+    expect(calculateLineupTotalCost(all100)).toBe(4320);
+    expect(calculateLineupTotalCost(all0)).toBe(0);
+
+    for (const batter of all100) {
+      expect(batter.attributes).toEqual({ contact: 100, power: 100, speed: 100, eye: 100 });
+      expect(calculatePlayerCost(batter.attributes)).toBe(480);
+    }
+    for (const batter of all0) {
+      expect(batter.attributes).toEqual({ contact: 0, power: 0, speed: 0, eye: 0 });
+      expect(calculatePlayerCost(batter.attributes)).toBe(0);
+    }
+  });
+
+  it('TC-COST-06: [1800點] 實戰戰術打線 (光環捕手) strictly costs 1,800 points and satisfies 9-slot roles', () => {
+    const tactical = createTacticalHaloLineup();
+    const validation = validateLineupBudget(tactical, false);
+    expect(validation.totalCost).toBe(TEAM_BUDGET_LIMIT);
+    expect(validation.remainingPoints).toBe(0);
+    expect(validation.isValid).toBe(true);
+
+    const slashes = tactical.map((b) => estimateTheoreticalSlashLine(b.attributes));
+
+    // #1 造局＋盜壘: Team-best Speed + high OBP
+    expect(tactical[0].attributes.speed).toBe(80);
+    expect(slashes[0].obp).toBeGreaterThan(0.430);
+    for (let i = 1; i < 9; i++) {
+      expect(tactical[0].attributes.speed).toBeGreaterThan(tactical[i].attributes.speed);
+    }
+
+    // #2 高上壘破精神: Team-best Eye & OBP, ultra-low K%
+    expect(tactical[1].attributes.eye).toBe(85);
+    expect(slashes[1].obp).toBeGreaterThan(0.470);
+    expect(slashes[1].kPct).toBeLessThan(0.070);
+    for (let i = 0; i < 9; i++) {
+      if (i !== 1) {
+        expect(slashes[1].obp).toBeGreaterThan(slashes[i].obp);
+      }
+    }
+
+    // #3 快腿防雙殺: Team-best AVG + high Speed (>= 75)
+    expect(tactical[2].attributes.speed).toBeGreaterThanOrEqual(75);
+    for (let i = 0; i < 9; i++) {
+      if (i !== 2) {
+        expect(slashes[2].avg).toBeGreaterThan(slashes[i].avg);
+      }
+    }
+
+    // #4 絕對清壘核心: Team-best SLG, OPS, and HR projection
+    for (let i = 0; i < 9; i++) {
+      if (i !== 3) {
+        expect(slashes[3].slg).toBeGreaterThan(slashes[i].slg);
+        expect(slashes[3].ops).toBeGreaterThan(slashes[i].ops);
+        expect(slashes[3].expectedHRPer650PA).toBeGreaterThan(slashes[i].expectedHRPer650PA);
+      }
+    }
+
+    // #5 第二重砲清壘: Second-highest SLG & HR projection (behind #4)
+    for (let i = 0; i < 9; i++) {
+      if (i !== 3 && i !== 4) {
+        expect(slashes[4].slg).toBeGreaterThan(slashes[i].slg);
+        expect(slashes[4].expectedHRPer650PA).toBeGreaterThan(slashes[i].expectedHRPer650PA);
+      }
+    }
+
+    // #8 光環捕手位: Lowest budget (50 pts) and lowest OPS
+    expect(calculatePlayerCost(tactical[7].attributes)).toBe(50);
+    for (let i = 0; i < 9; i++) {
+      if (i !== 7) {
+        expect(slashes[7].ops).toBeLessThan(slashes[i].ops);
+      }
+    }
+
+    // #9 第二開路先鋒: Higher OBP & Speed than #7 and #8
+    expect(slashes[8].obp).toBeGreaterThan(slashes[6].obp);
+    expect(slashes[8].obp).toBeGreaterThan(slashes[7].obp);
+    expect(tactical[8].attributes.speed).toBeGreaterThan(tactical[6].attributes.speed);
+    expect(tactical[8].attributes.speed).toBeGreaterThan(tactical[7].attributes.speed);
   });
 });
 
@@ -962,7 +1051,7 @@ describe('1.6 MLB Pro Baseball Game Rules Suite (TC-GAME-01 ~ 06)', () => {
   });
 });
 
-describe('1.7 Ranked 100-Team Ladder Mode Suite (TC-RANK-01 ~ 06)', () => {
+describe('1.7 Ranked 100-Team Ladder Mode Suite (TC-RANK-01 ~ 08)', () => {
   it('TC-RANK-01: Generates 99 opponents with hiddenElo in [1200, 1900] around N(1500, 130)', () => {
     const opponents = generateRankedOpponents(2026, DEFAULT_RANKED_CONFIG);
     expect(opponents.length).toBe(99);
@@ -1151,5 +1240,24 @@ describe('1.7 Ranked 100-Team Ladder Mode Suite (TC-RANK-01 ~ 06)', () => {
     expect(proRes.gameRules.mode).toBe('mlbProGame');
     expect(proRes.ruleImpact.maxInningsObserved).toBeLessThanOrEqual(12);
     expect(proRes.rankedSummary!.userTeam.avgG).toBeCloseTo(1000, 6);
+  });
+
+  it('TC-RANK-08: [1650點] min-cost rank-1 lineup wins #1 under default ranked100 + mlbProGame mode', () => {
+    const minCostLineup = createMinCostRank1Lineup();
+    const budget = validateLineupBudget(minCostLineup, true);
+    expect(budget.totalCost).toBe(1650);
+    expect(budget.isValid).toBe(true);
+
+    const res = runRankedSimulation({
+      userLineup: minCostLineup,
+      seasons: 100,
+      seed: 2026,
+      gameRules: DEFAULT_MLB_PRO_GAME_RULES,
+    });
+
+    expect(res.rankedSummary!.userTeam.eloRank).toBe(1);
+    expect(res.rankedSummary!.userTeam.avgElo).toBeGreaterThan(
+      res.rankedSummary!.standings[1].avgElo
+    );
   });
 });

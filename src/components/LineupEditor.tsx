@@ -17,8 +17,12 @@ import {
   TEAM_BUDGET_LIMIT,
   calculateAttributeCost,
   calculatePlayerCost,
+  createAll0Lineup,
+  createAll100Lineup,
   createBaselineLineup,
+  createMinCostRank1Lineup,
   createModernBaseballLineup,
+  createTacticalHaloLineup,
   validateLineupBudget,
 } from '../engine/constants.ts';
 import { estimateTheoreticalSlashLine } from '../engine/probability.ts';
@@ -44,6 +48,114 @@ const ATTRIBUTE_KEYS: readonly {
   { key: 'power', label: '長打 Power', shortLabel: 'PWR', color: 'accent-rose-500' },
   { key: 'speed', label: '速度 Speed', shortLabel: 'SPD', color: 'accent-emerald-400' },
   { key: 'eye', label: '選球 Eye', shortLabel: 'EYE', color: 'accent-amber-400' },
+];
+
+interface LineupPresetDefinition {
+  id: string;
+  label: string;
+  buttonClass: string;
+  targetMode?: ExperimentMode;
+  lock200?: boolean;
+  buildLineup: () => BatterConfig[];
+}
+
+function createBudgetModernOptimizedLineup(): BatterConfig[] {
+  const base = createBaselineLineup();
+  const configs: readonly { name: string; attrs: PlayerAttributes }[] = [
+    { name: '1棒 高上壘快腿', attrs: { contact: 50, power: 20, speed: 60, eye: 70 } },
+    { name: '2棒 核心強打', attrs: { contact: 65, power: 65, speed: 20, eye: 50 } },
+    { name: '3棒 重砲中心', attrs: { contact: 60, power: 75, speed: 15, eye: 50 } },
+    { name: '4棒 清理重砲', attrs: { contact: 50, power: 80, speed: 15, eye: 55 } },
+    { name: '5棒 長打支援', attrs: { contact: 55, power: 70, speed: 25, eye: 50 } },
+    { name: '6棒 選球串聯', attrs: { contact: 55, power: 45, speed: 40, eye: 60 } },
+    { name: '7棒 巧打推進', attrs: { contact: 60, power: 35, speed: 55, eye: 50 } },
+    { name: '8棒 守備伏兵', attrs: { contact: 50, power: 45, speed: 55, eye: 50 } },
+    { name: '9棒 二號開路', attrs: { contact: 50, power: 15, speed: 70, eye: 65 } },
+  ];
+  return base.map((b, i) => ({
+    ...b,
+    name: configs[i].name,
+    attributes: { ...configs[i].attrs },
+  }));
+}
+
+function createBudgetStarsAndScrubsLineup(): BatterConfig[] {
+  const base = createBaselineLineup();
+  const stars: PlayerAttributes = { contact: 80, power: 80, speed: 50, eye: 70 };
+  const role: PlayerAttributes = { contact: 45, power: 40, speed: 35, eye: 40 };
+  return base.map((b, i) => ({
+    ...b,
+    name: i < 3 ? `核心巨星 #${i + 1}` : `綠葉打者 #${i + 1}`,
+    attributes: i < 3 ? { ...stars } : { ...role },
+  }));
+}
+
+const LINEUP_PRESETS: readonly LineupPresetDefinition[] = [
+  {
+    id: 'baseline50',
+    label: '基準全 50 對照組',
+    buttonClass:
+      'bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700',
+    buildLineup: () => createBaselineLineup(),
+  },
+  {
+    id: 'all100',
+    label: '全 100 對照組',
+    buttonClass:
+      'bg-rose-50 dark:bg-rose-950/70 hover:bg-rose-100 dark:hover:bg-rose-900/80 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800/60 font-medium',
+    targetMode: 'free',
+    buildLineup: () => createAll100Lineup(),
+  },
+  {
+    id: 'all0',
+    label: '全 0 對照組',
+    buttonClass:
+      'bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700',
+    buildLineup: () => createAll0Lineup(),
+  },
+  {
+    id: 'minCostRank1',
+    label: '[1650點] 排名賽奪冠最低點數',
+    buttonClass:
+      'bg-amber-50 dark:bg-amber-950/70 hover:bg-amber-100 dark:hover:bg-amber-900/80 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800/60 font-medium',
+    buildLineup: () => createMinCostRank1Lineup(),
+  },
+  {
+    id: 'budgetTacticalHalo',
+    label: '[1800點] 實戰戰術打線 (光環捕手)',
+    buttonClass:
+      'bg-sky-50 dark:bg-sky-950/70 hover:bg-sky-100 dark:hover:bg-sky-900/80 text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-800/60 font-medium',
+    targetMode: 'budget',
+    lock200: false,
+    buildLineup: () => createTacticalHaloLineup(),
+  },
+  {
+    id: 'budgetModernBaseball',
+    label: '[1800點]現代棒球打線',
+    buttonClass:
+      'bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/80 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800/60 font-medium',
+    targetMode: 'budget',
+    lock200: false,
+    buildLineup: () => createModernBaseballLineup(),
+  },
+  {
+    id: 'budgetModernOptimized',
+    label: '[1800點] 單人鎖定 200 點特化型',
+    buttonClass:
+      'bg-emerald-50 dark:bg-emerald-950/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/80 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800/60',
+    targetMode: 'budget',
+    lock200: true,
+    buildLineup: () => createBudgetModernOptimizedLineup(),
+  },
+  {
+    id: 'budgetStarsAndScrubs',
+    label: '[1800點] 三巨星集中打線',
+    buttonClass:
+      'bg-purple-50 dark:bg-purple-950/70 hover:bg-purple-100 dark:hover:bg-purple-900/80 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800/60',
+    targetMode: 'budget',
+    lock200: false,
+    buildLineup: () => createBudgetStarsAndScrubsLineup(),
+  },
 ];
 
 export const LineupEditor: React.FC<LineupEditorProps> = ({
@@ -108,75 +220,15 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
   };
 
   const applyPreset = (presetId: string) => {
-    const base = createBaselineLineup();
-    if (presetId === 'baseline50') {
-      onChangeLineup(base);
-      return;
+    const preset = LINEUP_PRESETS.find((item) => item.id === presetId);
+    if (!preset) return;
+    if (preset.targetMode !== undefined) {
+      onChangeMode(preset.targetMode);
     }
-    if (presetId === '1stPower100') {
-      onChangeMode('free');
-      base[0].name = '第 1 棒 (Power 100)';
-      base[0].attributes.power = 100;
-      onChangeLineup(base);
-      return;
+    if (preset.lock200 !== undefined) {
+      onChangeLock200(preset.lock200);
     }
-    if (presetId === '4thPower100') {
-      onChangeMode('free');
-      base[3].name = '第 4 棒 (Power 100)';
-      base[3].attributes.power = 100;
-      onChangeLineup(base);
-      return;
-    }
-    if (presetId === '1stTableSetter') {
-      onChangeMode('free');
-      base[0].name = '開路先鋒 (Eye/Spd 100)';
-      base[0].attributes.eye = 100;
-      base[0].attributes.speed = 100;
-      onChangeLineup(base);
-      return;
-    }
-    if (presetId === 'budgetStarsAndScrubs') {
-      onChangeMode('budget');
-      onChangeLock200(false);
-      // 3 core stars (Slots 1, 2, 3) with 80s (280 pts each -> 840 pts) + 6 role players (160 pts each -> 960 pts) = 1,800 pts
-      const stars: PlayerAttributes = { contact: 80, power: 80, speed: 50, eye: 70 }; // 280 pts
-      const role: PlayerAttributes = { contact: 45, power: 40, speed: 35, eye: 40 };  // 160 pts
-      const next = base.map((b, i) => ({
-        ...b,
-        name: i < 3 ? `核心巨星 #${i + 1}` : `綠葉打者 #${i + 1}`,
-        attributes: i < 3 ? { ...stars } : { ...role },
-      }));
-      onChangeLineup(next);
-      return;
-    }
-    if (presetId === 'budgetModernOptimized') {
-      onChangeMode('budget');
-      onChangeLock200(true);
-      // Every batter strictly 200 pts, specialized by lineup role
-      const configs: { name: string; attrs: PlayerAttributes }[] = [
-        { name: '1棒 高上壘快腿', attrs: { contact: 50, power: 20, speed: 60, eye: 70 } }, // 200
-        { name: '2棒 核心強打', attrs: { contact: 65, power: 65, speed: 20, eye: 50 } },   // 200
-        { name: '3棒 重砲中心', attrs: { contact: 60, power: 75, speed: 15, eye: 50 } },   // 200
-        { name: '4棒 清理重砲', attrs: { contact: 50, power: 80, speed: 15, eye: 55 } },   // 200
-        { name: '5棒 長打支援', attrs: { contact: 55, power: 70, speed: 25, eye: 50 } },   // 200
-        { name: '6棒 選球串聯', attrs: { contact: 55, power: 45, speed: 40, eye: 60 } },   // 200
-        { name: '7棒 巧打推進', attrs: { contact: 60, power: 35, speed: 55, eye: 50 } },   // 200
-        { name: '8棒 守備伏兵', attrs: { contact: 50, power: 45, speed: 55, eye: 50 } },   // 200
-        { name: '9棒 二號開路', attrs: { contact: 50, power: 15, speed: 70, eye: 65 } },   // 200
-      ];
-      const next = base.map((b, i) => ({
-        ...b,
-        name: configs[i].name,
-        attributes: { ...configs[i].attrs },
-      }));
-      onChangeLineup(next);
-      return;
-    }
-    if (presetId === 'budgetModernBaseball') {
-      onChangeMode('budget');
-      onChangeLock200(false);
-      onChangeLineup(createModernBaseballLineup());
-    }
+    onChangeLineup(preset.buildLineup());
   };
 
   return (
@@ -241,55 +293,16 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
             </button>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => applyPreset('baseline50')}
-              className="px-2.5 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer shadow-2xs"
-            >
-              基準全 50 對照組
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset('1stPower100')}
-              className="px-2.5 py-1.5 rounded bg-rose-50 dark:bg-rose-950/70 hover:bg-rose-100 dark:hover:bg-rose-900/80 text-xs text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800/60 cursor-pointer shadow-2xs"
-            >
-              一棒長打 100 (其餘 50)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset('4thPower100')}
-              className="px-2.5 py-1.5 rounded bg-amber-50 dark:bg-amber-950/70 hover:bg-amber-100 dark:hover:bg-amber-900/80 text-xs text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800/60 cursor-pointer shadow-2xs"
-            >
-              四棒長打 100 (其餘 50)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset('1stTableSetter')}
-              className="px-2.5 py-1.5 rounded bg-sky-50 dark:bg-sky-950/70 hover:bg-sky-100 dark:hover:bg-sky-900/80 text-xs text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-800/60 cursor-pointer shadow-2xs"
-            >
-              一棒選球 100 + 速度 100
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset('budgetModernBaseball')}
-              className="px-2.5 py-1.5 rounded bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/80 text-xs text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800/60 cursor-pointer shadow-2xs font-medium"
-            >
-              [1800點]現代棒球打線
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset('budgetModernOptimized')}
-              className="px-2.5 py-1.5 rounded bg-emerald-50 dark:bg-emerald-950/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/80 text-xs text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800/60 cursor-pointer shadow-2xs"
-            >
-              [1800點] 單人鎖定 200 點特化型
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset('budgetStarsAndScrubs')}
-              className="px-2.5 py-1.5 rounded bg-purple-50 dark:bg-purple-950/70 hover:bg-purple-100 dark:hover:bg-purple-900/80 text-xs text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800/60 cursor-pointer shadow-2xs"
-            >
-              [1800點] 三巨星集中打線
-            </button>
+            {LINEUP_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyPreset(preset.id)}
+                className={`px-2.5 py-1.5 rounded text-xs cursor-pointer shadow-2xs ${preset.buttonClass}`}
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
         </div>
 
