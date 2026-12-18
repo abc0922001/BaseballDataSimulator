@@ -19,6 +19,7 @@ import type { PRNG } from './prng.ts';
 import { createPRNG } from './prng.ts';
 import { WOBA_WEIGHTS, createBaselineLineup } from './constants.ts';
 import { INITIAL_ELO, computeGameEloUpdate } from './elo.ts';
+import { estimateLineupElo } from './eloEstimator.ts';
 import { cloneGameRules, normalizeGameRules } from './gameRules.ts';
 import {
   applyPAOutcomeToBases,
@@ -478,6 +479,7 @@ export function runRankedSimulation(options: RankedSimulationOptions): MonteCarl
     isUserTeam: true,
     lineup: normalizedUserLineup,
   };
+  const userEloEstimate = estimateLineupElo(normalizedUserLineup);
 
   const opponents = generateRankedOpponents(seed, cfg);
   const poolRng = createPRNG((seed ^ 0x517cc1b7) >>> 0);
@@ -796,6 +798,7 @@ export function runRankedSimulation(options: RankedSimulationOptions): MonteCarl
       isUserTeam: isUser,
       archetype: isUser ? 'custom' : opponents[i - 1].archetype,
       hiddenElo: isUser ? null : opponents[i - 1].hiddenElo,
+      estimatedElo: isUser ? userEloEstimate.estimatedElo : null,
       eloRank: 1,
       recordRank: 1,
       avgEloRank: totalEloRank[i] / nSeasons,
@@ -1087,6 +1090,8 @@ export function runRankedSimulation(options: RankedSimulationOptions): MonteCarl
     allBatters: userBatters,
     leagueAverages,
     userEloTrajectory,
+    userEstimatedElo: userEloEstimate.estimatedElo,
+    userPointBaselineElo: userEloEstimate.pointBaselineElo,
     gameRules: cloneGameRules(activeRules),
     ruleImpact,
     rankedSummary,

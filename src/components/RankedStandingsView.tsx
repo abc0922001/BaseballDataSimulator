@@ -94,11 +94,11 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
     list = [...list].sort((a, b) => {
       const valA =
         sortKey === 'hiddenElo'
-          ? a.hiddenElo ?? -1
+          ? a.hiddenElo ?? a.estimatedElo ?? -1
           : a[sortKey];
       const valB =
         sortKey === 'hiddenElo'
-          ? b.hiddenElo ?? -1
+          ? b.hiddenElo ?? b.estimatedElo ?? -1
           : b[sortKey];
       if (valA === valB) return a.eloRank - b.eloRank;
       return sortAsc ? valA - valB : valB - valA;
@@ -113,6 +113,9 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
 
   const u = ranked.userTeam;
   const lg = result.leagueAverages;
+  const userEstElo = u.estimatedElo ?? result.userEstimatedElo;
+  const actualVsEstDiff =
+    userEstElo !== undefined && userEstElo !== null ? u.avgElo - userEstElo : null;
   const scaledGames = u.avgG * scale;
   const scaledW = u.avgW * scale;
   const scaledL = u.avgL * scale;
@@ -142,7 +145,14 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
     { key: 'recordRank', label: '戰績名次', title: '依勝敗戰績勝率排名 (副名次)', align: 'right' },
     { key: 'avgElo', label: '顯示Elo', title: '開季皆從 1500 起算，季末顯示 Elo 均值', align: 'right' },
     ...(showHiddenElo
-      ? [{ key: 'hiddenElo' as SortKey, label: '隱藏Elo', title: '對手隱藏真實實力 (主角無隱藏 Elo)', align: 'right' as const }]
+      ? [
+          {
+            key: 'hiddenElo' as SortKey,
+            label: '隱藏/預估Elo',
+            title: '對手為抽樣隱藏 Elo；主角隊為依四維配點預估之理論 Elo',
+            align: 'right' as const,
+          },
+        ]
       : []),
     { key: 'avgW', label: `勝 (${scaleLabel})`, title: '平均勝場', align: 'right' },
     { key: 'avgWinPct', label: '勝率', title: '平均勝率', align: 'right' },
@@ -235,10 +245,10 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
             </div>
           </div>
 
-          {/* Card 2: End-of-Season Display Elo */}
+          {/* Card 2: End-of-Season Display Elo vs Estimated Elo */}
           <div className="bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              季末顯示 Elo (無隱藏 Elo)
+              季末實際 Elo vs 配點預估
             </div>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-xl font-mono font-bold text-indigo-600 dark:text-indigo-400">
@@ -256,7 +266,25 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
               </span>
             </div>
             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1">
-              開季 1500 · SD ±{u.stdDevElo.toFixed(1)} · Peak {u.peakElo.toFixed(0)}
+              {userEstElo !== undefined && userEstElo !== null && actualVsEstDiff !== null ? (
+                <>
+                  預估 <strong className="text-violet-600 dark:text-violet-400">{userEstElo.toFixed(1)}</strong> · 實測{' '}
+                  <span
+                    className={
+                      actualVsEstDiff >= 0
+                        ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                        : 'font-semibold text-rose-600 dark:text-rose-400'
+                    }
+                  >
+                    {actualVsEstDiff >= 0 ? '+' : ''}
+                    {actualVsEstDiff.toFixed(1)}
+                  </span>
+                </>
+              ) : (
+                <>
+                  開季 1500 · SD ±{u.stdDevElo.toFixed(1)} · Peak {u.peakElo.toFixed(0)}
+                </>
+              )}
             </div>
           </div>
 
@@ -375,6 +403,7 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
             eloMin={ranked.config.eloMin}
             eloMax={ranked.config.eloMax}
             userElo={u.avgElo}
+            userEstimatedElo={userEstElo ?? undefined}
             userEloRank={u.eloRank}
             totalTeams={ranked.totalTeams}
             opponentMean={ranked.opponentHiddenEloMean}
@@ -400,6 +429,7 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
             primaryTrajectory={result.userEloTrajectory}
             primaryLabel={`${u.teamName} (${result.seasons}季)`}
             seasons={result.seasons}
+            estimatedElo={userEstElo ?? undefined}
           />
         </div>
       </div>
@@ -600,9 +630,25 @@ export const RankedStandingsView: React.FC<RankedStandingsViewProps> = ({
                     {showHiddenElo && (
                       <td className="py-1.5 px-2 text-right text-slate-500 dark:text-slate-400 font-sans">
                         {t.hiddenElo === null ? (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            無 (自訂打線)
-                          </span>
+                          t.estimatedElo !== undefined && t.estimatedElo !== null ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300 font-mono">
+                              預估 {t.estimatedElo.toFixed(0)}
+                              <span
+                                className={
+                                  t.avgElo - t.estimatedElo >= 0
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-rose-700 dark:text-rose-400'
+                                }
+                              >
+                                ({t.avgElo - t.estimatedElo >= 0 ? '+' : ''}
+                                {(t.avgElo - t.estimatedElo).toFixed(0)})
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                              無 (自訂打線)
+                            </span>
+                          )
                         ) : (
                           <span className="font-mono">{t.hiddenElo.toFixed(0)}</span>
                         )}

@@ -11,6 +11,7 @@ import type {
 } from './types.ts';
 import { WOBA_WEIGHTS, createLeagueTeams } from './constants.ts';
 import { INITIAL_ELO } from './elo.ts';
+import { estimateLineupElo } from './eloEstimator.ts';
 import { cloneGameRules, normalizeGameRules } from './gameRules.ts';
 import { createEmptyCountingStats } from './gameSimulator.ts';
 import { createPRNG } from './prng.ts';
@@ -397,6 +398,9 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
     leagueCooledPAPct: totalLeagueCooledPAPct / nSeasons,
   };
 
+  const userTeam = teams.find((t) => t.id === userTeamId) ?? teams[0];
+  const userEloEstimate = estimateLineupElo(userTeam.lineup);
+
   return {
     seasons: nSeasons,
     seed,
@@ -408,6 +412,8 @@ export function runMonteCarloSimulation(options: MonteCarloOptions): MonteCarloR
     allBatters,
     leagueAverages,
     userEloTrajectory,
+    userEstimatedElo: userEloEstimate.estimatedElo,
+    userPointBaselineElo: userEloEstimate.pointBaselineElo,
     gameRules: cloneGameRules(activeRules),
     ruleImpact,
   };

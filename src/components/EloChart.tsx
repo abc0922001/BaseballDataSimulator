@@ -6,6 +6,7 @@ export interface EloChartProps {
   primaryTrajectory: EloTrajectoryPoint[];
   primaryLabel: string;
   seasons: number;
+  estimatedElo?: number;
   secondaryTrajectory?: EloTrajectoryPoint[];
   secondaryLabel?: string;
 }
@@ -58,6 +59,7 @@ export const EloChart: React.FC<EloChartProps> = ({
   primaryTrajectory,
   primaryLabel,
   seasons,
+  estimatedElo,
   secondaryTrajectory,
   secondaryLabel,
 }) => {
@@ -88,6 +90,11 @@ export const EloChart: React.FC<EloChartProps> = ({
       }
     }
 
+    if (!isCompareMode && estimatedElo !== undefined) {
+      if (estimatedElo < rawMin) rawMin = estimatedElo;
+      if (estimatedElo > rawMax) rawMax = estimatedElo;
+    }
+
     if (secondaryTrajectory) {
       for (const pt of secondaryTrajectory) {
         if (pt.meanElo < rawMin) rawMin = pt.meanElo;
@@ -111,7 +118,7 @@ export const EloChart: React.FC<EloChartProps> = ({
     }
 
     return { minY, maxY, span, yTicks };
-  }, [primaryTrajectory, secondaryTrajectory, seasons, isCompareMode]);
+  }, [primaryTrajectory, secondaryTrajectory, seasons, isCompareMode, estimatedElo]);
 
   const toX = (game: number): number =>
     PAD_LEFT + (game / maxGame) * PLOT_WIDTH;
@@ -210,6 +217,15 @@ export const EloChart: React.FC<EloChartProps> = ({
                 aria-hidden="true"
               />
               {secondaryLabel}
+            </span>
+          )}
+          {!isCompareMode && estimatedElo !== undefined && (
+            <span className="inline-flex items-center gap-1.5 text-violet-600 dark:text-violet-400 font-sans font-semibold">
+              <span
+                className="w-3 h-0.5 inline-block border-b-2 border-dashed border-violet-500 dark:border-violet-400"
+                aria-hidden="true"
+              />
+              配點預估 ({estimatedElo.toFixed(1)})
             </span>
           )}
           {!isCompareMode && seasons > 1 && (
@@ -372,6 +388,33 @@ export const EloChart: React.FC<EloChartProps> = ({
               strokeDasharray="5 3"
               strokeLinejoin="round"
             />
+          )}
+
+          {/* Estimated Elo Horizontal Reference Line */}
+          {!isCompareMode && estimatedElo !== undefined && (
+            <>
+              <line
+                x1={PAD_LEFT}
+                y1={toY(estimatedElo)}
+                x2={SVG_WIDTH - PAD_RIGHT}
+                y2={toY(estimatedElo)}
+                className="stroke-violet-500/85 dark:stroke-violet-400/80"
+                strokeWidth={1.5}
+                strokeDasharray="6 3"
+              />
+              <text
+                x={SVG_WIDTH - PAD_RIGHT - 4}
+                y={
+                  toY(estimatedElo) - 5 < PAD_TOP + 9
+                    ? toY(estimatedElo) + 12
+                    : toY(estimatedElo) - 5
+                }
+                textAnchor="end"
+                className="text-[9px] font-mono font-bold fill-violet-600 dark:fill-violet-400"
+              >
+                預估 {estimatedElo.toFixed(0)}
+              </text>
+            </>
           )}
 
           {/* Primary Trajectory */}

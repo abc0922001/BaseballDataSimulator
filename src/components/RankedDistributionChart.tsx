@@ -7,6 +7,7 @@ interface RankedDistributionChartProps {
   eloMin: number;
   eloMax: number;
   userElo: number;
+  userEstimatedElo?: number;
   userEloRank: number;
   totalTeams: number;
   opponentMean: number;
@@ -29,6 +30,7 @@ export const RankedDistributionChart: React.FC<RankedDistributionChartProps> = (
   eloMin,
   eloMax,
   userElo,
+  userEstimatedElo,
   userEloRank,
   totalTeams,
   opponentMean,
@@ -61,6 +63,12 @@ export const RankedDistributionChart: React.FC<RankedDistributionChartProps> = (
 
   const clampedUserElo = Math.max(eloMin, Math.min(eloMax, userElo));
   const userX = toX(clampedUserElo);
+  const clampedEstElo =
+    userEstimatedElo !== undefined
+      ? Math.max(eloMin, Math.min(eloMax, userEstimatedElo))
+      : null;
+  const estX = clampedEstElo !== null ? toX(clampedEstElo) : null;
+  const estNearUser = estX !== null && Math.abs(estX - userX) < 58;
   const baseX = toX(INITIAL_ELO);
   const activeBin = hoverIdx !== null ? bins[hoverIdx] : null;
   const topPct = ((userEloRank / Math.max(1, totalTeams)) * 100).toFixed(1);
@@ -76,8 +84,17 @@ export const RankedDistributionChart: React.FC<RankedDistributionChartProps> = (
           </span>
           <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 font-semibold">
             <span className="w-0.5 h-3 bg-blue-600 dark:bg-blue-400 inline-block" aria-hidden="true" />
-            主角顯示 Elo ({userElo.toFixed(1)})
+            主角實際 ({userElo.toFixed(1)})
           </span>
+          {userEstimatedElo !== undefined && (
+            <span className="inline-flex items-center gap-1.5 text-violet-600 dark:text-violet-400 font-semibold">
+              <span
+                className="w-0.5 h-3 border-l-2 border-dashed border-violet-500 dark:border-violet-400 inline-block"
+                aria-hidden="true"
+              />
+              配點預估 ({userEstimatedElo.toFixed(1)})
+            </span>
+          )}
         </div>
 
         <div className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
@@ -200,6 +217,46 @@ export const RankedDistributionChart: React.FC<RankedDistributionChartProps> = (
           >
             開季基準 1500
           </text>
+
+          {/* Estimated Elo Vertical Reference Line */}
+          {estX !== null && userEstimatedElo !== undefined && (
+            <>
+              <line
+                x1={estX}
+                y1={PAD_TOP + 2}
+                x2={estX}
+                y2={SVG_HEIGHT - PAD_BOTTOM}
+                className="stroke-violet-500/85 dark:stroke-violet-400/85"
+                strokeWidth={1.75}
+                strokeDasharray="4 3"
+              />
+              <text
+                x={
+                  estNearUser
+                    ? estX <= userX
+                      ? estX - 5
+                      : estX + 5
+                    : estX >= eloMax - 55
+                    ? estX - 5
+                    : estX + 5
+                }
+                y={estNearUser ? PAD_TOP + 12 : PAD_TOP - 8}
+                textAnchor={
+                  estNearUser
+                    ? estX <= userX
+                      ? 'end'
+                      : 'start'
+                    : estX >= eloMax - 55
+                    ? 'end'
+                    : 'start'
+                }
+                className="text-[9px] font-mono font-bold fill-violet-600 dark:fill-violet-300"
+              >
+                預估 {userEstimatedElo.toFixed(0)}
+                {userEstimatedElo > eloMax ? ' >' : userEstimatedElo < eloMin ? ' <' : ''}
+              </text>
+            </>
+          )}
 
           {/* User Team Display Elo Vertical Line */}
           <line

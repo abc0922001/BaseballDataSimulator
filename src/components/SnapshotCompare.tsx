@@ -151,7 +151,15 @@ export const SnapshotCompare: React.FC<SnapshotCompareProps> = ({
                     {u.avgPythWinPct.toFixed(4)}
                   </td>
                   <td className="py-2 px-2 text-right text-indigo-600 dark:text-indigo-400 font-semibold">
-                    {u.avgElo.toFixed(1)} ({formatDelta(u.deltaElo, 1)})
+                    <div>
+                      {u.avgElo.toFixed(1)} ({formatDelta(u.deltaElo, 1)})
+                    </div>
+                    {s.result.userEstimatedElo !== undefined && (
+                      <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                        預估 {s.result.userEstimatedElo.toFixed(0)} (實測{' '}
+                        {formatDelta(u.avgElo - s.result.userEstimatedElo, 1)})
+                      </div>
+                    )}
                   </td>
                   <td className="py-2 px-2 text-right text-emerald-600 dark:text-emerald-400">
                     {u.avgRunsPerGame.toFixed(2)}

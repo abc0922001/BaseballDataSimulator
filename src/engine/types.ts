@@ -27,6 +27,7 @@ export interface RankedTeamSummary {
   isUserTeam: boolean;
   archetype: RankedArchetype | 'custom';
   hiddenElo: number | null;
+  estimatedElo?: number | null;
   eloRank: number;
   recordRank: number;
   avgEloRank: number;
@@ -335,6 +336,8 @@ export interface MonteCarloResult {
   allBatters: BatterStats[];
   leagueAverages: LeagueAverages;
   userEloTrajectory: EloTrajectoryPoint[];
+  userEstimatedElo?: number;
+  userPointBaselineElo?: number;
   gameRules: GameRulesConfig;
   ruleImpact: RuleImpactSummary;
   rankedSummary?: RankedSimulationSummary;

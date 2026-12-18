@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -25,6 +25,7 @@ import {
   createTacticalHaloLineup,
   validateLineupBudget,
 } from '../engine/constants.ts';
+import { estimateLineupElo } from '../engine/eloEstimator.ts';
 import { estimateTheoreticalSlashLine } from '../engine/probability.ts';
 import type { BatterConfig, CompetitionMode, ExperimentMode, PlayerAttributes } from '../engine/types.ts';
 
@@ -169,6 +170,7 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
 }) => {
   const [swapStatus, setSwapStatus] = useState<string>('');
   const budgetInfo = validateLineupBudget(lineup, lockSinglePlayer200);
+  const eloEstimate = useMemo(() => estimateLineupElo(lineup), [lineup]);
 
   const handleAttrChange = (
     index: number,
@@ -391,6 +393,47 @@ export const LineupEditor: React.FC<LineupEditorProps> = ({
               } as React.CSSProperties
             }
           />
+
+          {/* Live Estimated Elo Preview */}
+          <div className="mt-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <div className="flex items-center gap-2">
+              <span className="font-sans font-semibold text-slate-600 dark:text-slate-300">
+                配點預估 Elo
+              </span>
+              <span className="text-sm font-bold text-violet-600 dark:text-violet-400">
+                {eloEstimate.estimatedElo.toFixed(1)}
+              </span>
+              <span
+                className={
+                  eloEstimate.estimatedElo - 1500 >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }
+              >
+                ({eloEstimate.estimatedElo >= 1500 ? '+' : ''}
+                {(eloEstimate.estimatedElo - 1500).toFixed(1)} vs 1500)
+              </span>
+              <span className="text-slate-500 dark:text-slate-400">
+                · 理論 ~{eloEstimate.expectedRunsPerGame.toFixed(2)} R/G
+              </span>
+            </div>
+
+            <div className="text-slate-500 dark:text-slate-400">
+              同點數基準 {eloEstimate.pointBaselineElo.toFixed(0)} · 配點效率{' '}
+              <span
+                className={
+                  eloEstimate.allocationEfficiencyDelta > 1
+                    ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                    : eloEstimate.allocationEfficiencyDelta < -1
+                    ? 'font-semibold text-rose-600 dark:text-rose-400'
+                    : 'font-semibold text-slate-600 dark:text-slate-300'
+                }
+              >
+                {eloEstimate.allocationEfficiencyDelta >= 0 ? '+' : ''}
+                {eloEstimate.allocationEfficiencyDelta.toFixed(1)}
+              </span>
+            </div>
+          </div>
         </div>
       </div>
 

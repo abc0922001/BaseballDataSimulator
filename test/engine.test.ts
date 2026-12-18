@@ -21,6 +21,12 @@ import {
   computeMovMultiplier,
 } from '../src/engine/elo.ts';
 import {
+  budgetCostToBaselineElo,
+  estimateLineupElo,
+  estimateLineupExpectedRPG,
+  rpgToEstimatedElo,
+} from '../src/engine/eloEstimator.ts';
+import {
   DEFAULT_BLOWOUT_COOLING,
   DEFAULT_MLB_PRO_GAME_RULES,
   DEFAULT_STANDARD_RULES,
@@ -670,7 +676,7 @@ describe('2.1 Classic Experiment Verification: Baseline All-50 vs 1st Batter Pow
   });
 });
 
-describe('1.5 Team Elo Rating System Suite (TC-ELO-01 ~ 05)', () => {
+describe('1.5 Team Elo Rating System Suite (TC-ELO-01 ~ 06)', () => {
   it('TC-ELO-01: Single-game & full 2,430-game season zero-sum conservation and 163-point trajectory', () => {
     const upd = computeGameEloUpdate(1520, 1480, 6, 3);
     expect(upd.awayDelta + upd.homeDelta).toBeCloseTo(0, 10);
@@ -788,6 +794,67 @@ describe('1.5 Team Elo Rating System Suite (TC-ELO-01 ~ 05)', () => {
 
     expect(expRes.userTeamSummary.avgElo).toBeGreaterThan(1515);
     expect(expRes.userTeamSummary.avgElo - baseRes.userTeamSummary.avgElo).toBeGreaterThan(12);
+  });
+
+  it('TC-ELO-06: Analytical attribute-based Elo estimator calibrates baseline, monotonicity, and opponent hiddenElo', () => {
+    const baselineEst = estimateLineupElo(createBaselineLineup());
+    expect(baselineEst.expectedRunsPerGame).toBeGreaterThanOrEqual(4.35);
+    expect(baselineEst.expectedRunsPerGame).toBeLessThanOrEqual(4.47);
+    expect(baselineEst.estimatedElo).toBeCloseTo(INITIAL_ELO, 0);
+    expect(baselineEst.pointBaselineElo).toBeCloseTo(INITIAL_ELO, 0);
+    expect(Math.abs(baselineEst.allocationEfficiencyDelta)).toBeLessThan(0.5);
+
+    const all0Est = estimateLineupElo(createAll0Lineup());
+    const modernEst = estimateLineupElo(createModernBaseballLineup());
+    const tacticalEst = estimateLineupElo(createTacticalHaloLineup());
+    const minRank1Est = estimateLineupElo(createMinCostRank1Lineup());
+    const all100Est = estimateLineupElo(createAll100Lineup());
+
+    expect(all0Est.estimatedElo).toBeLessThan(baselineEst.estimatedElo);
+    expect(baselineEst.estimatedElo).toBeLessThan(modernEst.estimatedElo);
+    expect(modernEst.estimatedElo).toBeLessThan(tacticalEst.estimatedElo);
+    expect(tacticalEst.estimatedElo).toBeLessThan(minRank1Est.estimatedElo);
+    expect(minRank1Est.estimatedElo).toBeLessThan(all100Est.estimatedElo);
+
+    // MinRank1 (1,650 pts) has sub-1500 point baseline but >1780 estimated Elo (+300 allocation efficiency)
+    expect(minRank1Est.pointBaselineElo).toBeLessThan(INITIAL_ELO);
+    expect(minRank1Est.estimatedElo).toBeGreaterThan(1780);
+    expect(minRank1Est.allocationEfficiencyDelta).toBeGreaterThan(300);
+    expect(budgetCostToBaselineElo(0)).toBeCloseTo(955, 4);
+    expect(budgetCostToBaselineElo(4320)).toBeCloseTo(2380, 4);
+    expect(rpgToEstimatedElo(estimateLineupExpectedRPG(createBaselineLineup()))).toBeCloseTo(
+      INITIAL_ELO,
+      0
+    );
+
+    // Aligns closely with the 99 ranked opponents' hiddenElo (MAE <= 10 Elo)
+    const opponents = generateRankedOpponents(2026, DEFAULT_RANKED_CONFIG);
+    let mae = 0;
+    for (const opp of opponents) {
+      const oppEst = estimateLineupElo(opp.lineup);
+      mae += Math.abs(oppEst.estimatedElo - opp.hiddenElo);
+    }
+    mae /= opponents.length;
+    expect(mae).toBeLessThanOrEqual(10);
+
+    // Simulation outputs expose userEstimatedElo while keeping userTeam.hiddenElo strictly null
+    const rankedRes = runRankedSimulation({
+      userLineup: createTacticalHaloLineup(),
+      seasons: 2,
+      seed: 2026,
+    });
+    expect(rankedRes.userEstimatedElo).toBeCloseTo(tacticalEst.estimatedElo, 4);
+    expect(rankedRes.userPointBaselineElo).toBeCloseTo(tacticalEst.pointBaselineElo, 4);
+    expect(rankedRes.rankedSummary!.userTeam.hiddenElo).toBeNull();
+    expect(rankedRes.rankedSummary!.userTeam.estimatedElo).toBeCloseTo(tacticalEst.estimatedElo, 4);
+
+    const mlbRes = runMonteCarloSimulation({
+      userLineup: createTacticalHaloLineup(),
+      seasons: 2,
+      seed: 2026,
+    });
+    expect(mlbRes.userEstimatedElo).toBeCloseTo(tacticalEst.estimatedElo, 4);
+    expect(mlbRes.userPointBaselineElo).toBeCloseTo(tacticalEst.pointBaselineElo, 4);
   });
 });
 

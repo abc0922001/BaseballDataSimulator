@@ -49,6 +49,7 @@ BaseballDataSimulator/
 │   │   ├── probability.ts       # lerp3 雙區間插值、三階段打席檢定、跑壘/盜壘/出局推進機率
 │   │   ├── winExpectancy.ts     # 24 狀態 RE24 得分貢獻計算器與 WPA 勝率期望模型
 │   │   ├── elo.ts               # 團隊 Elo 評分模型 (開季 1500, K=8, MOV 勝分差與自相關阻尼)
+│   │   ├── eloEstimator.ts      # 24 狀態馬可夫鏈配點預估 Elo、理論 R/G 與同點數基準計算器
 │   │   ├── gameRules.ts         # 雙賽事規則正規化、領先降溫曲線與 12 局 2 出局保底上壘
 │   │   ├── gameSimulator.ts     # 單場比賽模擬器 (支援標準無限延長與 mlbProGame 規則)
 │   │   ├── scheduleGenerator.ts # 30 隊 162 場 MLB 對稱賽程產生器 (2,430 場) 與同步時序
@@ -71,7 +72,7 @@ BaseballDataSimulator/
 │   ├── main.tsx                 # React 入口點
 │   └── index.css                # Tailwind CSS v4 樣式
 ├── test/
-│   └── engine.test.ts           # Vitest 單元測試與收斂檢核套件 (42 項完整測試)
+│   └── engine.test.ts           # Vitest 單元測試與收斂檢核套件 (43 項完整測試)
 ├── vite.config.ts               # Vite 設定 (含 base: './' 支援 GitHub Pages 子路徑)
 ├── tsconfig.json                # TypeScript 嚴格設定 (erasableSyntaxOnly)
 └── README.md                    # 專案說明與操作指南
@@ -140,7 +141,7 @@ BaseballDataSimulator/
 
 ## 5. 自動化測試驗證清單 (Test Suites & Pass Criteria)
 
-在提交任何程式碼修改前，必須確保 [`test/engine.test.ts`](test/engine.test.ts) 中的 **42 項測試**全數通過（`npm test -- --run`）：
+在提交任何程式碼修改前，必須確保 [`test/engine.test.ts`](test/engine.test.ts) 中的 **43 項測試**全數通過（`npm test -- --run`）：
 
 1. **基準收斂組 (`TC-BASE-01 ~ 06`, 6 項)**：
    - 全 50 模擬 30 季，全聯盟 $\text{AVG} \in [0.248, 0.252]$、$\text{OBP} \in [0.318, 0.322]$、$\text{SLG} \in [0.396, 0.404]$、$\text{OPS} \in [0.715, 0.725]$。
@@ -162,8 +163,8 @@ BaseballDataSimulator/
    - 全 50 剛好 1,800 點；遞增成本每級 2 點計算無誤；鎖定單人 200 點阻擋機制生效；`[1800點]現代棒球打線` 與 `[1800點] 實戰戰術打線 (光環捕手)` 嚴格消耗 1,800 點並符合 1～9 棒層次；全 100（4,320 點）與全 0（0 點）對照組邊界正確。
 5. **經典實驗驗證 (`QA-EXP-01`, 1 項)**：
    - 第一棒長打 100 連續 30 季顯著提升勝場（$\Delta W \ge +3$ 場）、單季約 80+ 轟、OPS+/wRC+ 達 150+、WAR 躍升至 8.0+。
-6. **團隊 Elo 評分組 (`TC-ELO-01 ~ 05`, 5 項)**：
-   - 單場與全季零和守恆、MOV 單調性與自相關阻尼、主客對稱性、全 50 基準收斂於 1500、一棒長打 100 顯著拉升季末 Elo。
+6. **團隊 Elo 評分組 (`TC-ELO-01 ~ 06`, 6 項)**：
+   - 單場與全季零和守恆、MOV 單調性與自相關阻尼、主客對稱性、全 50 基準收斂於 1500、一棒長打 100 顯著拉升季末 Elo，以及配點預估 Elo（`eloEstimator.ts`）基準收斂、單調性與 99 對手 `hiddenElo` 對齊驗證。
 7. **MLB 職業棒球遊戲規則組 (`TC-GAME-01 ~ 06`, 6 項)**：
    - 12 局上限與零平手守恆、12 局下 2 出局保底上壘、領先降溫單調性與落後方免疫、強隊數據壓縮驗證、Seed 重現性、參數邊界正規化。
 8. **100 隊排名賽天梯組 (`TC-RANK-01 ~ 08`, 8 項)**：

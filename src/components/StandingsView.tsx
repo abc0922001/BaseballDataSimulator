@@ -24,6 +24,8 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ result }) => {
   const deltaWins = u.avgW - 81.0;
   const deltaWinPct = u.avgWinPct - 0.5;
   const deltaRPG = u.avgRunsPerGame - lg.runsPerGame;
+  const estElo = result.userEstimatedElo;
+  const actualVsEstDiff = estElo !== undefined ? u.avgElo - estElo : null;
 
   return (
     <div className="space-y-4">
@@ -213,6 +215,23 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ result }) => {
                   {u.deltaElo.toFixed(1)} vs 1500
                 </span>
               </div>
+              {estElo !== undefined && actualVsEstDiff !== null && (
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1.5 pt-1.5 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
+                  <span>
+                    配點預估 <strong className="text-violet-600 dark:text-violet-400">{estElo.toFixed(1)}</strong>
+                  </span>
+                  <span
+                    className={
+                      actualVsEstDiff >= 0
+                        ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                        : 'font-semibold text-rose-600 dark:text-rose-400'
+                    }
+                  >
+                    實測 {actualVsEstDiff >= 0 ? '+' : ''}
+                    {actualVsEstDiff.toFixed(1)}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -244,6 +263,7 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ result }) => {
               primaryTrajectory={result.userEloTrajectory}
               primaryLabel={`${u.teamName} (${result.seasons}季)`}
               seasons={result.seasons}
+              estimatedElo={estElo}
             />
           </div>
         </div>
